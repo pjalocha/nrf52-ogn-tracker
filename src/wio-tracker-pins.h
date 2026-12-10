@@ -21,7 +21,10 @@
 #define GPS_PinTx     _PINNUM(0, 27) // nRF TX -> GNSS RX
 #define GPS_PinRx     _PINNUM(0, 26) // nRF RX <- GNSS TX
 #define GPS_PinPPS    Pin_NotUsed
+
 #define GPS_PinEna    _PINNUM(1,  9) // D0, GNSS standby/wake
+#define GPS_PinEna_StateOn HIGH
+
 #define GPS_PinReset  Pin_NotUsed
 
 // SX1262 RF chip
@@ -51,9 +54,10 @@
 #define LED_PinRed LED_Pin
 
 // Battery ADC and enable
-#define Battery_Enable_Pin _PINNUM(0, 4)
 #define Battery_Pin        _PINNUM(0, 31) // AIN7
 #define Battery_Divider    2.0f
+#define Battery_Enable_Pin _PINNUM(0, 4)
+#define Battery_Enable_StateOn HIGH
 
 // Buzzer
 #define Buzzer_Pin     _PINNUM(1, 0)

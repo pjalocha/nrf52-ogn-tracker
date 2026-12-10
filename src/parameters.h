@@ -676,6 +676,9 @@ uint16_t StratuxPort;
 #ifdef WITH_SX1262
     Len+=Format_String(Line+Len, " SX1262");
 #endif
+#ifdef WITH_LR1110
+    Len+=Format_String(Line+Len, " LR1110");
+#endif
     Line[Len++]='/';
     Len+=Format_SignDec(Line+Len, (int32_t)TxPower);
     Len+=Format_String(Line+Len, "dBm");

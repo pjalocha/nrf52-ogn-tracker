@@ -55,6 +55,8 @@ uint32_t getUniqueAddress(void);
 
 #if defined(WITH_WIO_XIAO)
 #include "wio-xiao-pins.h"
+#elif defined(WITH_T1000E)
+#include "t1000e-pins.h"
 #elif defined(WITH_WIO_TRACKER)
 #include "wio-tracker-pins.h"
 #elif defined(WITH_T096)
@@ -65,24 +67,26 @@ uint32_t getUniqueAddress(void);
 #error "No board pin definition selected"
 #endif
 
-#ifndef GPS_PinEna_StateOn
-#define GPS_PinEna_StateOn HIGH
-#endif
+// we shall make it explicit in the pin definition files
 
-#if !defined(Battery_Pin) && defined(Battery_PinADC)
-#define Battery_Pin Battery_PinADC
-#endif
+// #ifndef GPS_PinEna_StateOn
+// #define GPS_PinEna_StateOn HIGH
+// #endif
 
-#if !defined(Battery_Enable_Pin) && defined(Battery_PinEna)
-#define Battery_Enable_Pin Battery_PinEna
-#ifndef Battery_Enable_StateOn
-#define Battery_Enable_StateOn LOW
-#endif
-#endif
+// #if !defined(Battery_Pin) && defined(Battery_PinADC)
+// #define Battery_Pin Battery_PinADC
+// #endif
 
-#ifndef Battery_Enable_StateOn
-#define Battery_Enable_StateOn HIGH
-#endif
+// #if !defined(Battery_Enable_Pin) && defined(Battery_PinEna)
+// #define Battery_Enable_Pin Battery_PinEna
+// #ifndef Battery_Enable_StateOn
+// #define Battery_Enable_StateOn LOW
+// #endif
+// #endif
+
+// #ifndef Battery_Enable_StateOn
+// #define Battery_Enable_StateOn HIGH
+// #endif
 
 #ifndef Button_Pin
 #define Button_Pin Pin_NotUsed
@@ -102,8 +106,8 @@ extern SemaphoreHandle_t CONS_Mutex;
 extern SemaphoreHandle_t I2C_Mutex;
 // extern SemaphoreHandle_t WIFI_Mutex;
 
-extern volatile uint8_t PowerMode;               // 0=quiescent/reversible; nonzero=operational
-#if defined(WITH_SHUTDOWN) && defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
+extern volatile uint8_t PowerMode;               // 0=OFF, 1=low-power (reserved), 2=normal
+#ifdef WITH_SHUTDOWN
 void Tracker_ShutdownRequest(void);
 #endif
 

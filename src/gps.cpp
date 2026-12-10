@@ -309,6 +309,50 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
 #endif
+#ifdef WITH_GPS_PAIR
+        if(Parameters.NavRate)
+        { strcpy(GPS_Cmd, "$PAIR050,");                                  // set navigation update rate [Hz]
+          uint8_t Len = strlen(GPS_Cmd);
+          uint16_t OneSec = 1000;
+          Len += Format_UnsDec(GPS_Cmd+Len, (uint32_t)(OneSec/Parameters.NavRate));
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          GPS_Status.ModeConfig=1;
+        }
+        { strcpy(GPS_Cmd, "$PAIR080,");                                  // set navigation mode
+          uint8_t Len = strlen(GPS_Cmd);
+          GPS_Cmd[Len++]='0'+Parameters.NavMode;
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          GPS_Status.ModeConfig=1;
+        }
+        { strcpy(GPS_Cmd, "$PAIR062,0,1"); uint8_t Len = strlen(GPS_Cmd); // GGA on
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,1,0"); Len = strlen(GPS_Cmd);        // GLL off
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,2,1"); Len = strlen(GPS_Cmd);        // GSA on
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,3,0"); Len = strlen(GPS_Cmd);        // GSV off
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,4,1"); Len = strlen(GPS_Cmd);        // RMC on
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,5,0"); Len = strlen(GPS_Cmd);        // VTG off
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR062,6,0"); Len = strlen(GPS_Cmd);        // ZDA off
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PQTMCFGMSGRATE,W,PQTMANTENNASTATUS,0,3");
+          Len = strlen(GPS_Cmd);
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
+#endif
 #ifdef WITH_GPS_PCAS
         { uint8_t Len = Format_String(GPS_Cmd, "$PCAS03,1,0,5,5,1,0,0,0");
           // $PCAS03,nGGA,nGLL,nGSA,nGSV,nRMC,nVTG,nZDA,nTXT // rate to send each NMEA type
@@ -391,6 +435,17 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
         Format_String(CONS_UART_Write, "\n");
 #endif
 #endif // WITH_GPS_UBX
+#ifdef WITH_GPS_PAIR
+        { strcpy(GPS_Cmd, "$PAIR864,0,0,");                             // set GPS UART baud rate
+          uint8_t Len = strlen(GPS_Cmd);
+          Len += Format_UnsDec(GPS_Cmd+Len, GPS_TargetBaudRate);
+          Len += NMEA_AppendCheck(GPS_Cmd, Len);
+          GPS_Cmd[Len++]='\r';
+          GPS_Cmd[Len++]='\n';
+          GPS_Cmd[Len]=0;
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
+#endif
 // HTIT GPS:
 // $CFGPRT,0 => $CFGPRT,0,H46,,H481,H23*7E
 // $CFGPRT,1 => $CFGPRT,1,0,115200,H401,H23*0A

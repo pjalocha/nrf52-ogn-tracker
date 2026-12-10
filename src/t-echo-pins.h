@@ -15,8 +15,11 @@
 #define GPS_PinTx     _PINNUM(1,  8) // nRF TX -> GNSS RX
 #define GPS_PinRx     _PINNUM(1,  9) // nRF RX <- GNSS TX
 #define GPS_PinPPS    _PINNUM(1,  4) // PPS
-#define GPS_PinEna    _PINNUM(1,  2) // wake/standby
+
 #define GPS_PinReset  _PINNUM(1,  5) // reset, present on later revisions
+
+#define GPS_PinEna    _PINNUM(1,  2) // wake/standby
+#define GPS_PinEna_StateOn HIGH
 
 // SX1262 RF chip
 #define Radio_PinRST  _PINNUM(0, 25) // reset

@@ -101,11 +101,28 @@ static SX1262 Radio = new Module(Radio_PinCS, Radio_PinIRQ1, Radio_PinRST, Radio
 static bool Radio_IRQ(void) { return digitalRead(Radio_PinIRQ1); }
  const char *Radio_ChipType = "SX1262";
 #endif
+#ifdef WITH_LR1110
+static LR1110 Radio = new Module(Radio_PinCS, Radio_PinIRQ1, Radio_PinRST, Radio_PinBusy);
+static bool Radio_IRQ(void) { return digitalRead(Radio_PinIRQ1); }
+ const char *Radio_ChipType = "LR1110";
+static const uint32_t Radio_RFSwitchPins[] = { RADIOLIB_LR11X0_DIO5, RADIOLIB_LR11X0_DIO6,
+                                               RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC };
+static const Module::RfSwitchMode_t Radio_RFSwitchTable[] = {
+  { LR11x0::MODE_STBY,  { LOW,  LOW  } },
+  { LR11x0::MODE_RX,    { HIGH, LOW  } },
+  { LR11x0::MODE_TX,    { HIGH, HIGH } },
+  { LR11x0::MODE_TX_HP, { LOW,  HIGH } },
+  { LR11x0::MODE_TX_HF, { LOW,  LOW  } },
+  { LR11x0::MODE_GNSS,  { LOW,  LOW  } },
+  { LR11x0::MODE_WIFI,  { LOW,  LOW  } },
+  END_OF_MODE_TABLE,
+};
+#endif
 
  uint8_t Radio_ChipVersion     = 0x00;
  int8_t  Radio_ChipTemperature = -128;
 
-#ifdef WITH_SX1262
+#if defined(WITH_SX1262) || defined(WITH_LR1110)
 #ifndef Radio_TCXO_Voltage
 #define Radio_TCXO_Voltage Voltage1V6
 #endif
@@ -113,14 +130,42 @@ static bool Radio_IRQ(void) { return digitalRead(Radio_PinIRQ1); }
 static int Radio_SetRxBoostedGainMode(void)
 { int State=Radio.setRxBoostedGainMode(true);                          // 2mA more current but boosts sensitivity
   if(State) return State;
+#ifdef WITH_SX1262
   // Semtech/Heltec/Meshtastic RX sensitivity patch for SX1262: set bit 0 of register 0x08B5.
   Radio.mod->SPIsetRegValue(0x08B5, 0x01, 0, 0);
+#endif
   return 0; }
 #endif
 
+static bool Radio_IsLoRaMode(void)
+{
+#ifdef WITH_SX1262
+  return Radio.getPacketType()==RADIOLIB_SX126X_PACKET_TYPE_LORA;
+#elif defined(WITH_LR1110)
+  uint8_t PacketType=RADIOLIB_LR11X0_PACKET_TYPE_NONE;
+  if(Radio.getPacketType(&PacketType)!=RADIOLIB_ERR_NONE) return false;
+  return PacketType==RADIOLIB_LR11X0_PACKET_TYPE_LORA;
+#else
+  return false;
+#endif
+}
+
+static bool Radio_IsFSKMode(void)
+{
+#ifdef WITH_SX1262
+  return Radio.getPacketType()==RADIOLIB_SX126X_PACKET_TYPE_GFSK;
+#elif defined(WITH_LR1110)
+  uint8_t PacketType=RADIOLIB_LR11X0_PACKET_TYPE_NONE;
+  if(Radio.getPacketType(&PacketType)!=RADIOLIB_ERR_NONE) return false;
+  return PacketType==RADIOLIB_LR11X0_PACKET_TYPE_GFSK;
+#else
+  return false;
+#endif
+}
+
 // =======================================================================================================
 
-#ifdef WITH_SX1262
+#if defined(WITH_SX1262) || defined(WITH_LR1110)
 #define WITH_RADIO_CACHE
 #endif
 
@@ -210,6 +255,9 @@ static int Radio_setOutputPower(int16_t TxPower)         // [dBm] set transmitte
 #ifdef WITH_SX1262
   else if(TxPower>22) TxPower=22;
 #endif
+#ifdef WITH_LR1110
+  else if(TxPower>22) TxPower=22;
+#endif
 #ifdef WITH_RADIO_CACHE
   if(TxPower==Radio_Cache_TxPower) return 0;
 #endif
@@ -217,10 +265,12 @@ static int Radio_setOutputPower(int16_t TxPower)         // [dBm] set transmitte
   int State=Radio.setOutputPower((int8_t)TxPower);
   msDead = millis()-msDead; Radio_msDeadTime+=msDead;
   if(State) return State;
+#ifdef WITH_SX1262
   msDead = millis();
   State=Radio.setCurrentLimit(140);                // values are 0 to 140 mA for SX1262, default is 60
   msDead = millis()-msDead; Radio_msDeadTime+=msDead;
   if(State) return State;
+#endif
 #ifdef WITH_RADIO_CACHE
   Radio_Cache_TxPower=TxPower;
 #endif
@@ -342,7 +392,7 @@ static int Radio_setCRC(bool Enable, bool Type=false)
   return 0; }
 #endif
 
-#ifdef WITH_SX1262
+#if defined(WITH_SX1262) || defined(WITH_LR1110)
 static int Radio_setCRC(uint8_t Len, uint16_t Initial=0x1D0F, uint16_t Polynomial=0x1021, bool Inverted=true)
 {
 #ifdef WITH_RADIO_CACHE
@@ -420,6 +470,11 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
   { State=Radio.setModem(RADIOLIB_MODEM_FSK);
     if(State==0) Radio_Cache_Clear(); }
 #endif
+#ifdef WITH_LR1110
+  if(!Radio_IsFSKMode())
+  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
+    if(State==0) Radio_Cache_Clear(); }
+#endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_0_5);                 // [BT]   FSK modulation shaping
   if(State) ErrState=State;
@@ -429,6 +484,10 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
   if(State) ErrState=State;
 #ifdef WITH_SX1262
   State=Radio_setRxBandwidth(234300); // [Hz] single-side bandwidth
+  if(State) ErrState=State;
+#endif
+#ifdef WITH_LR1110
+  State=Radio_setRxBandwidth(234300);
   if(State) ErrState=State;
 #endif
 #if defined(WITH_SX1276) && defined(WITH_SX1276_AFC)
@@ -444,6 +503,9 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
 #endif
 #ifdef WITH_SX1262
   State=Radio_setPreambleLength(RxMode?0:16);                       // [bits] minimal preamble
+#endif
+#ifdef WITH_LR1110
+  State=Radio_setPreambleLength(RxMode?0:16);
 #endif
 #ifdef WITH_SX1276
   State=Radio_setPreambleLength(RxMode?8:16);                       // [bits] minimal preamble
@@ -472,6 +534,10 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
   State=Radio_SetRxBoostedGainMode();
   if(State) ErrState=State;
 #endif
+#ifdef WITH_LR1110
+  State=Radio_SetRxBoostedGainMode();
+  if(State) ErrState=State;
+#endif
   msDead = millis()-msDead; Radio_msDeadTime += msDead;
   // Serial.printf("Radio_ConfigManchFSK() %ums\n", msDead);
   return ErrState; }                                                   // this call takes 18-19 ms
@@ -484,7 +550,7 @@ static int ManchEncode(uint8_t *Out, const uint8_t *Inp, uint8_t InpLen) // Enco
     Out[Len++]=ManchesterEncode[Byte&0x0F]; }      // encode lower nibble
   return Len; }                                    // returns number of bytes in the encoded packet
 
-#ifdef WITH_SX1262
+#if defined(WITH_SX1262) || defined(WITH_LR1110)
 static int Radio_TxFSK(const uint8_t *Packet, uint8_t Len)
 {
   uint32_t msDead=millis();
@@ -548,6 +614,11 @@ static int Radio_ConfigLDR(uint8_t PktLen=PAW_Packet::Size+7, bool RxMode=0, con
   { State=Radio.setModem(RADIOLIB_MODEM_FSK);
     if(State==0) Radio_Cache_Clear(); }
 #endif
+#ifdef WITH_LR1110
+  if(!Radio_IsFSKMode())
+  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
+    if(State==0) Radio_Cache_Clear(); }
+#endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_1_0);                 // [BT]   FSK modulation shaping
   if(State) ErrState=State;
@@ -589,6 +660,10 @@ static int Radio_ConfigLDR(uint8_t PktLen=PAW_Packet::Size+7, bool RxMode=0, con
   State=Radio_SetRxBoostedGainMode();
   if(State) ErrState=State;
 #endif
+#ifdef WITH_LR1110
+  State=Radio_SetRxBoostedGainMode();
+  if(State) ErrState=State;
+#endif
   msDead = millis()-msDead; Radio_msDeadTime += msDead;
   // Serial.printf("Radio_ConfigLDR() %ums\n", msDead);
   return ErrState; }                                                // this call takes 18-19 ms
@@ -627,6 +702,11 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
   { State=Radio.setModem(RADIOLIB_MODEM_FSK);
     if(State==0) Radio_Cache_Clear(); }
 #endif
+#ifdef WITH_LR1110
+  if(!Radio_IsFSKMode())
+  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
+    if(State==0) Radio_Cache_Clear(); }
+#endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_0_5);                 // [BT]   FSK modulation shaping
   if(State) ErrState=State;
@@ -636,6 +716,10 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
   if(State) ErrState=State;
 #ifdef WITH_SX1262
   State=Radio_setRxBandwidth(312000);                                // [Hz] bandwidth
+  if(State) ErrState=State;
+#endif
+#ifdef WITH_LR1110
+  State=Radio_setRxBandwidth(312000);
   if(State) ErrState=State;
 #endif
 #if defined(WITH_SX1276) && defined(WITH_SX1276_AFC)
@@ -651,6 +735,9 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
 #endif
 #ifdef WITH_SX1262
   State=Radio_setPreambleLength(RxMode?8:16);      ///              // [bits] minimal preamble
+#endif
+#ifdef WITH_LR1110
+  State=Radio_setPreambleLength(RxMode?8:16);
 #endif
 #ifdef WITH_SX1276
   State=Radio_setPreambleLength(RxMode?8:16);                       // [bits] minimal preamble
@@ -679,6 +766,10 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
   State=Radio_SetRxBoostedGainMode();
   if(State) ErrState=State;
 #endif
+#ifdef WITH_LR1110
+  State=Radio_SetRxBoostedGainMode();
+  if(State) ErrState=State;
+#endif
   msDead = millis()-msDead; Radio_msDeadTime += msDead;
   return ErrState; }
 
@@ -701,6 +792,10 @@ static int Radio_Receive(uint8_t PktLen, uint8_t SysID, uint8_t Channel, TimeSyn
   // float RSSI    = Radio.getRSSI();
   // RxPkt->RSSI = floorf(RSSI*(-2)+0.5);
   // Random.RX += RxPkt->RSSI;
+#endif
+#ifdef WITH_LR1110
+  RxPkt->RSSI = (uint16_t)lroundf(-2.0f*Radio.getRSSI());
+  Random.RX += RxPkt->RSSI;
 #endif
 #ifdef WITH_SX1276
   RxPkt->RSSI = Radio.mod->SPIgetRegValue(RADIOLIB_SX127X_REG_RSSI_VALUE_FSK);
@@ -768,6 +863,9 @@ static float Radio_liveRSSI(void)  // read the current RSSI level (assume we are
 {
 #ifdef WITH_SX1262
   return Radio.getRSSI(false);     // not for last packet but the live RSSI
+#endif
+#ifdef WITH_LR1110
+  return Radio.getRSSI(false);
 #endif
 #ifdef WITH_SX1276
   return Radio.getRSSI(false, true); // not for packet, skip switching to receive
@@ -905,6 +1003,11 @@ static void Radio_ConfigLoRa(uint32_t BW, uint8_t SF, uint8_t PreambleLen, uint8
   //                       RADIOLIB_SX126X_LORA_IQ_STANDARD);
   // Serial.printf("Radio_ConfigLoRa(%d, 0x%02X, %d) Ret:%d:%d\n", PreambleLen, Sync, CRa, Ret1, Ret2);
 #endif
+#ifdef WITH_LR1110
+  if(!Radio_IsLoRaMode())
+  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
+    if(State==0) Radio_Cache_Clear(); }
+#endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
   { int State=Radio.setActiveModem(RADIOLIB_SX127X_LORA);
@@ -925,6 +1028,10 @@ static void Radio_ConfigLoRa(uint32_t BW, uint8_t SF, uint8_t PreambleLen, uint8
 #endif
 #ifdef WITH_SX1276
   Radio_setSyncWord(Sync);
+#endif
+#ifdef WITH_LR1110
+  Radio_setSyncWord(Sync);
+  Radio_SetRxBoostedGainMode();
 #endif
   msDead = millis()-msDead; Radio_msDeadTime+=msDead;
 }
@@ -951,7 +1058,10 @@ static int Radio_FANETrxPacket(TimeSync &TimeRef)                  // attemp to 
   int PktLen    = Radio.getPacketLength();   // [bytes]            // packet size
   float RSSI    = Radio.getRSSI();           // [dBm]              // RSSI
   float SNR     = Radio.getSNR();            // [dB]               // SNR
-  int32_t FreqOfs = Radio.getFrequencyError(); // [Hz]             // freq. offset
+  int32_t FreqOfs = 0;                         // [Hz] frequency offset (LR1110 API does not expose this)
+#ifndef WITH_LR1110
+  FreqOfs = Radio.getFrequencyError();
+#endif
   // Serial.printf("FANET: [%d] %3.1fdB %3.1fdBm %+4.1fkHz\n", PktLen, SNR, RSSI, 1e-3*FreqOfs);
   RxPkt->Flags  = 0;
   if(PktLen>RxPkt->MaxBytes) { PktLen=RxPkt->MaxBytes; RxPkt->badCRC=1; } // if packet size above what we expected
@@ -986,6 +1096,9 @@ static int Radio_RxFANET(uint32_t msTimeLen, TimeSync &TimeRef)    // FANET rece
 #ifdef WITH_SX1276
   Radio_BkgRSSI += Radio_BkgUpdate*(Radio.getRSSI(false, true)-Radio_BkgRSSI); // [dBm] measure the noise level at the end of the slot and average
 #endif
+#ifdef WITH_LR1110
+  Radio_BkgRSSI += Radio_BkgUpdate*(Radio.getRSSI(false)-Radio_BkgRSSI);
+#endif
   return PktCount; }                                               // return nuber of packets received
 
 static void Radio_TxFANET(FANET_Packet &Packet)                    // transmit a FANET packet
@@ -1011,6 +1124,11 @@ static void Radio_ConfigFANET(uint8_t CRa=4)                       // setup Radi
   Radio.setModulationParams(7, RADIOLIB_SX126X_LORA_BW_250_0, 4+CRa, RADIOLIB_SX126X_LORA_LOW_DATA_RATE_OPTIMIZE_OFF);
   //          Preamble length, CRC-type,      Payload (max) size, Header-Type,                    Invert-IQ
   Radio.setPacketParams(5, RADIOLIB_SX126X_LORA_CRC_ON, 40, RADIOLIB_SX126X_LORA_HEADER_EXPLICIT, RADIOLIB_SX126X_LORA_IQ_STANDARD);
+#endif
+#ifdef WITH_LR1110
+  if(!Radio_IsLoRaMode())
+  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
+    if(State==0) Radio_Cache_Clear(); }
 #endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
@@ -1199,7 +1317,14 @@ static int Radio_RxLoRaWAN(uint8_t *Packet, uint8_t MaxPktLen, uint32_t msTimeLe
     return 0; }
   if(RSSI)    *RSSI    = Radio.getRSSI();           // [dBm]
   if(SNR)     *SNR     = Radio.getSNR();            // [dB]
-  if(FreqOfs) *FreqOfs = Radio.getFrequencyError(); // [Hz]
+  if(FreqOfs)
+  {
+#ifndef WITH_LR1110
+    *FreqOfs = Radio.getFrequencyError(); // [Hz]
+#else
+    *FreqOfs = 0;
+#endif
+  }
   Radio.readData(Packet, PktLen);
   Radio.standby();
   Radio_msLiveTime += millis()-msStart;
@@ -1221,6 +1346,11 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
   // Radio.setPacketParams(8, TX?RADIOLIB_SX126X_LORA_CRC_ON:RADIOLIB_SX126X_LORA_CRC_OFF, 64, RADIOLIB_SX126X_LORA_HEADER_EXPLICIT,
   //                          TX?RADIOLIB_SX126X_LORA_IQ_STANDARD:RADIOLIB_SX126X_LORA_IQ_INVERTED);  // InvertIQ
 #endif
+#ifdef WITH_LR1110
+  if(!Radio_IsLoRaMode())
+  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
+    if(State==0) Radio_Cache_Clear(); }
+#endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
   { int State=Radio.setActiveModem(RADIOLIB_SX127X_LORA);
@@ -1237,6 +1367,10 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
 #endif
 #ifdef WITH_SX1276
   Radio_setSyncWord(0x34);
+#endif
+#ifdef WITH_LR1110
+  Radio_setSyncWord(0x34);
+  Radio_SetRxBoostedGainMode();
 #endif
   Radio_setPreambleLength(8);
   Radio_setCRC(TX);                            // uplink with CRC, downlink without CRC
@@ -1570,6 +1704,26 @@ void Radio_Task(void *Parms)
 #endif
   Radio_SetRxBoostedGainMode();
   // Radio.setDio1Action(IRQcall);
+#endif
+
+#ifdef WITH_LR1110
+  Radio.tcxoVoltage = Radio_TCXO_Voltage;
+  ConfigFSK_t RadioConfig;
+  RadioConfig.frequency = 868200000;
+  RadioConfig.bitRate = 100000;
+  RadioConfig.frequencyDeviation = 50000;
+  RadioConfig.receiverBandwidth = 234300;
+  RadioConfig.power = 0;
+  RadioConfig.preambleLength = 8;
+  int State = Radio.beginGFSK(RadioConfig);
+  if(State==RADIOLIB_ERR_NONE)
+  { Radio_Cache_Clear();
+    HardwareStatus.Radio=1; }
+  State=Radio_setFrequency(Radio_FreqPlan.BaseFreq);
+#ifdef Radio_LR11X0_DIO_AS_RF_SWITCH
+  Radio.setRfSwitchTable(Radio_RFSwitchPins, Radio_RFSwitchTable);
+#endif
+  Radio_SetRxBoostedGainMode();
 #endif
 
   TimeSync &TimeRef = GPS_TimeSync;

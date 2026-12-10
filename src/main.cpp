@@ -33,8 +33,8 @@ SemaphoreHandle_t BLE_Mutex;
 
 // =======================================================================================================
 
-volatile uint8_t PowerMode = 2;                  // 0=quiescent/reversible, nonzero=operational
-#if defined(WITH_SHUTDOWN) && defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
+volatile uint8_t PowerMode = 2;                  // 0=OFF, 1=low-power (reserved), 2=normal
+#ifdef WITH_SHUTDOWN
 static volatile bool Tracker_ShutdownPending=false;
 static bool Tracker_ShutdownInProgress=false;
 #endif
@@ -180,7 +180,11 @@ int  BLE_UART_Free(void) { return BLE_SPP_TxFIFO.Free(); }
 // =======================================================================================================
 
 #if Button_Pin >= 0
+#if defined(WITH_T1000E)
+static Button2 Button(Button_Pin, INPUT_PULLDOWN, false);
+#else
 static Button2 Button(Button_Pin);
+#endif
 #endif
 #if defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
 static Button2 OLED_MenuButton(Trackball_PinPress);
@@ -210,7 +214,10 @@ static void Button_Double(Button2 Butt)
 
 static void Button_Long(Button2 Butt)
 {
-#if defined(WITH_WIO_TRACKER)
+#if defined(WITH_T1000E)
+  (void)Butt;
+  Tracker_ShutdownRequest();
+#elif defined(WITH_WIO_TRACKER)
   (void)Butt;
   OLED_ButtonLong();
 #else
@@ -253,7 +260,12 @@ static void OLED_MenuButton_Long(Button2 Butt)
 #endif
 
 static void Button_Init(void)
-{ pinMode(Button_Pin, INPUT);
+{
+#if defined(WITH_T1000E)
+  pinMode(Button_Pin, INPUT_PULLDOWN);
+#else
+  pinMode(Button_Pin, INPUT);
+#endif
   Button.setLongClickTime(3000);
   Button.setClickHandler(Button_Single);
   Button.setDoubleClickHandler(Button_Double);
@@ -364,6 +376,16 @@ void GPS_UART_Init(uint32_t BaudRate)
   // Serial1.end();
   Serial1.setPins(GPS_PinRx, GPS_PinTx);
   Serial1.begin(BaudRate);
+#if defined(WITH_T1000E)
+  // AG3335 sideband pins used by the T1000-E GNSS module.
+  pinMode(GPS_PinVrtc, OUTPUT);
+  digitalWrite(GPS_PinVrtc, GPS_PinVrtc_StateOn);
+  pinMode(GPS_PinSleepInt, OUTPUT);
+  digitalWrite(GPS_PinSleepInt, GPS_PinSleepInt_StateOn);
+  pinMode(GPS_PinRtcInt, OUTPUT);
+  digitalWrite(GPS_PinRtcInt, GPS_PinRtcInt_StateOn);
+  pinMode(GPS_PinResetBOut, INPUT_PULLUP);
+#endif
 #if defined(GPS_PinEna)
   if(GPS_PinEna>=0)
   { pinMode(GPS_PinEna, OUTPUT);
@@ -371,8 +393,22 @@ void GPS_UART_Init(uint32_t BaudRate)
 #endif
 #if defined(GPS_PinReset)
   if(GPS_PinReset>=0)
-  { pinMode(GPS_PinReset, OUTPUT);
-    digitalWrite(GPS_PinReset, HIGH); }
+  { static bool ResetPulsed=false;
+    pinMode(GPS_PinReset, OUTPUT);
+#if defined(GPS_PinReset_StateIdle)
+    digitalWrite(GPS_PinReset, GPS_PinReset_StateIdle);
+#else
+    digitalWrite(GPS_PinReset, LOW);
+#endif
+#if defined(WITH_T1000E)
+    if(!ResetPulsed)
+    { delay(100); // allow GNSS power and backup supply to settle
+      digitalWrite(GPS_PinReset, GPS_PinReset_StateOn);
+      delay(10);
+      digitalWrite(GPS_PinReset, GPS_PinReset_StateIdle);
+      ResetPulsed=true; }
+#endif
+  }
 #endif
 #if defined(GPS_PinPPS)
   if(GPS_PinPPS>=0)
@@ -489,6 +525,16 @@ void setup()
   digitalWrite(LED_PinBlue , LED_StateOff);
 #endif
 
+#if defined(WITH_T1000E)
+  // Power the board sensor rail, QMA6100P rail, and NTC/light sensor rail.
+  pinMode(Sensor_PinEnable, OUTPUT);
+  digitalWrite(Sensor_PinEnable, Sensor_PinEnable_StateOn);
+  pinMode(Sensor_PowerEnable_Pin, OUTPUT);
+  digitalWrite(Sensor_PowerEnable_Pin, Sensor_PowerEnable_StateOn);
+  pinMode(IMU_PinEnable, OUTPUT);
+  digitalWrite(IMU_PinEnable, IMU_PinEnable_StateOn);
+#endif
+
 #ifdef IO_Power_Pin
   pinMode(IO_Power_Pin, OUTPUT);
   digitalWrite(IO_Power_Pin, HIGH);
@@ -561,6 +607,10 @@ void setup()
   // delay(1000);
   digitalWrite(LED_PinRed, LED_StateOff);
 
+#if defined(Buzzer_Enable_Pin)
+  pinMode(Buzzer_Enable_Pin, OUTPUT);
+  digitalWrite(Buzzer_Enable_Pin, Buzzer_Enable_StateOn);
+#endif
 #ifdef WITH_BEEPER
   Beep_Init();
 #ifdef WITH_BEEPER_GEN
@@ -802,7 +852,11 @@ static void ProcessCtrlS(void)
 #endif
 
 static void ProcessCtrlO(void)
-{ static uint32_t LastTime=0;
+{
+#if !defined(EXTERNAL_FLASH_USE_QSPI) && !defined(EXTERNAL_FLASH_USE_SPI)
+  Serial.println("ExternalFlash: not configured");
+#else
+  static uint32_t LastTime=0;
   uint32_t Time=millis();
   uint32_t Diff=Time-LastTime;
   if(Diff<1000)
@@ -817,7 +871,9 @@ static void ProcessCtrlO(void)
     LogFS_listRoot(Serial); }
   else
   { Serial.println("ExternalFlash: press Ctrl-O again within 1s to format FAT"); }
-  LastTime=Time; }
+  LastTime=Time;
+#endif
+}
 
 static int ProcessInput(void)
 {
@@ -853,7 +909,7 @@ static int ProcessInput(void)
   }
   return Count; }
 
-#if defined(WITH_SHUTDOWN) && defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
+#ifdef WITH_SHUTDOWN
 void Tracker_ShutdownRequest(void)
 { Tracker_ShutdownPending=true; }
 
@@ -863,6 +919,7 @@ static bool Tracker_WaitFor(bool (*Ready)(void), uint32_t TimeoutMS)
     vTaskDelay(pdMS_TO_TICKS(10));
   return Ready(); }
 
+#if !defined(WITH_T1000E)
 static void Tracker_EnterSystemOff(void)
 {
 #ifdef WITH_BLE_SPP
@@ -874,6 +931,7 @@ static void Tracker_EnterSystemOff(void)
   NRF_POWER->SYSTEMOFF=1;
   NVIC_SystemReset();
 }
+#endif
 
 static void Tracker_Shutdown(void)
 {
@@ -894,21 +952,43 @@ static void Tracker_Shutdown(void)
      !Tracker_WaitFor(GPS_IsPowerDownReady, 5000))
     NVIC_SystemReset();
 
+#if defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
   OLED_RequestPowerDown();
   if(!Tracker_WaitFor(OLED_IsPowerDownReady, 3000))
     NVIC_SystemReset();
+#endif
 
 #ifdef WITH_BEEPER
   Beep(0);
+#endif
+#if defined(Buzzer_Enable_Pin)
+  digitalWrite(Buzzer_Enable_Pin, Buzzer_Enable_StateOn==HIGH ? LOW : HIGH);
 #endif
   LED_PCB_Off();
 #if defined(Battery_Enable_Pin)
   digitalWrite(Battery_Enable_Pin, Battery_Enable_StateOn==HIGH ? LOW : HIGH);
 #endif
+#if defined(WITH_T1000E)
+#if defined(IMU_PinEnable)
+  pinMode(IMU_PinEnable, OUTPUT);
+  digitalWrite(IMU_PinEnable, IMU_PinEnable_StateOn==HIGH ? LOW : HIGH);
+#endif
+#if defined(Sensor_PinEnable)
+  pinMode(Sensor_PinEnable, OUTPUT);
+  digitalWrite(Sensor_PinEnable, Sensor_PinEnable_StateOn==HIGH ? LOW : HIGH);
+#endif
+#if defined(Sensor_PowerEnable_Pin)
+  pinMode(Sensor_PowerEnable_Pin, OUTPUT);
+  digitalWrite(Sensor_PowerEnable_Pin, Sensor_PowerEnable_StateOn==HIGH ? LOW : HIGH);
+#endif
+  while(digitalRead(Button_Pin)==HIGH) vTaskDelay(pdMS_TO_TICKS(10));
+  systemOff(Button_Pin, HIGH);                 // T1000-E button is active high
+#else
 #if Button_Pin >= 0
   pinMode(Button_Pin, INPUT);                    // do not use the front button as a wake source
 #endif
   Tracker_EnterSystemOff();                       // reset button or power cycle starts a fresh boot
+#endif
 }
 #endif
 
@@ -919,7 +999,7 @@ void loop()
     return; }
   TaskWatchdog_Heartbeat(TaskWatchdog_Loop);
   vTaskDelay(1);
-#if defined(WITH_SHUTDOWN) && defined(WITH_OLED_MENU) && defined(WITH_WIO_TRACKER)
+#ifdef WITH_SHUTDOWN
   if(Tracker_ShutdownPending)
   { Tracker_ShutdownPending=false;
     Tracker_Shutdown(); }

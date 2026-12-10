@@ -120,7 +120,7 @@ The Wio-Tracker L1 menu is operated with the joystick center button:
 - The page button briefly switches OLED pages. The joystick left/right directions also switch pages outside the menu.
 - Hold the page button to lock or unlock the keypad. This prevents accidental joystick actions in a pocket or bag.
 
-The menu includes aircraft type, address type and address, transmitter power, warning time, alert level, ghost mode, registration, pilot name, external-flash formatting, reset to defaults, and—when LoRaWAN is enabled—TTN registration with a QR code. Format the external flash after the first installation if flight logging is enabled.
+The menu includes aircraft type, address type and address, transmitter power, warning time, alert level, ghost mode, per-protocol transmit controls for OGN, ADS-L, FANET and Meshtastic, registration, pilot name, external-flash formatting, reset to defaults, and—when LoRaWAN is enabled—TTN registration with a QR code. Format the external flash after the first installation if flight logging is enabled.
 
 For the detailed Polish operating guide, see the [Instrukcja obsługi Wio-Tracker (PL)](docs/manuals/pl/wio-tracker.md) (draft).
 

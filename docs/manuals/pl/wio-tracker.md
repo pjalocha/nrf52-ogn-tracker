@@ -44,12 +44,24 @@ Dokładna lista zależy od opcji wkompilowanych w daną wersję firmware. Podsta
 | `Warn time` | Czas wyprzedzenia ostrzeżeń dzwiękowych: 20, 30, 40 albo 50 sekund. |
 | `Alerts` | Minimalny poziom ostrzeżenia: wszystkie, poziom 1 i wyższe, poziom 2 i wyższe, poziom 3 i wyższe albo wyłączone. |
 | `Ghost` | Ustawienie trybu Ghost. Dostępne wartości: Off, Traffic, Altitude. Szczegółowy opis skutków poszczególnych trybów zostanie uzupełniony. |
+| `TX protocols` | Włącza lub wyłącza nadawanie OGN, ADS-L, FANET i Meshtastic. Odbiór pakietów pozostaje niezależny od tych ustawień. |
 | `Reg` | Edycja znaku rejestracyjnego. |
 | `Pilot` | Edycja imienia pilota. |
 | `Format flash` | Formatuje zewnętrzną pamięć flash po ekranie potwierdzenia. Zobacz ostrzeżenie poniżej. |
 | `Reset defaults` | Przywraca domyślne wartości parametrów po ekranie potwierdzenia. Nie kasuje konfiguracji TTN/LoRaWAN |
 | `Register TTN` | Wygeneruj nowy klucz dla sieci TheThingsNetwork (kasuje bezpowrotnie poprzedni) - kod QR musi zostać wysłany do rejestracji |
 | `Shutdown` | Zamyka logger plików i usypia tracker. Do ponownego uruchomienia użyj przycisku RESET. |
+
+### Wybór nadawanych protokołów
+
+W menu `TX protocols` joystick góra/dół wybiera pozycję, a krótkie naciśnięcie środka joysticka ją zmienia:
+
+- `OGN`, `ADS-L`, `FANET` i `Meshtastic` przełączają nadawanie danego protokołu.
+- `Enable all` włącza wszystkie cztery wymienione protokoły.
+- `Disable all` wyłącza nadawanie wszystkich czterech.
+- `Cancel` porzuca zmiany i wraca do głównej listy.
+
+Przytrzymaj środek joysticka, aby zapisać ustawienia. Zmiany są stosowane dopiero po zapisie. Ustawienia dotyczą nadawania; samo wyłączenie protokołu nie wyłącza jego odbioru.
 
 ### Edycja adresu
 
@@ -112,4 +124,3 @@ Pliki zapisywane są w formacie binarnym, w celu maksymalnego wykorzystania ogra
 
 Przy pierwszym uruchomieniu należy sformatować pamięć flash: patrz punkt w menu 'Format flash'. Flash należy sformatować w wypadku jego zepsucia np. poprzez wyłaczenie zasilania w nieodpowiednim momencie.
 Tutaj kolejna uwaga: przed wyłączeniem urządzenia dobrze jest wykonać 'Shutdown' w celu płynnego zamknięcia systemu plików, co minimalizuje ryzyko jego popsucia.
-
