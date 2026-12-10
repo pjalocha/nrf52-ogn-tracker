@@ -106,8 +106,8 @@ uint16_t BatterySense(int Samples)
 { uint32_t Volt=0;
   for( int Idx=0; Idx<Samples; Idx++)
   { Volt += analogRead(Battery_Pin); }
-#ifdef WITH_WIO_TRACKER
-  Volt = (Volt*579+Samples*50)/(Samples*100); // [mV] calibrated 5.79mV/count for Wio Tracker
+#if defined(WITH_WIO_TRACKER) || defined(WITH_T1000E)
+  Volt = (Volt*579+Samples*50)/(Samples*100); // [mV] calibrated 5.79 mV/count for Wio Tracker and T1000-E
 #else
   Volt = (Volt*11+Samples)/(Samples*2);
 #endif
