@@ -335,7 +335,10 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
           strcpy(GPS_Cmd, "$PAIR062,2,1"); Len = strlen(GPS_Cmd);        // GSA on
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,3,0"); Len = strlen(GPS_Cmd);        // GSV off
+          strcpy(GPS_Cmd, "$PAIR062,3,1"); Len = strlen(GPS_Cmd);        // GSV every position fix
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          strcpy(GPS_Cmd, "$PAIR063,3"); Len = strlen(GPS_Cmd);          // query the active GSV output rate
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
           strcpy(GPS_Cmd, "$PAIR062,4,1"); Len = strlen(GPS_Cmd);        // RMC on
@@ -347,8 +350,7 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
           strcpy(GPS_Cmd, "$PAIR062,6,0"); Len = strlen(GPS_Cmd);        // ZDA off
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PQTMCFGMSGRATE,W,PQTMANTENNASTATUS,0,3");
-          Len = strlen(GPS_Cmd);
+          strcpy(GPS_Cmd, "$PQTMCFGMSGRATE,W,PQTMANTENNASTATUS,0,3"); Len = strlen(GPS_Cmd);
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
         }

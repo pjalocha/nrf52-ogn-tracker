@@ -826,7 +826,22 @@ static void ProcessCtrlX(void)
     vTaskDelay(2000);
     // ESP.restart();
     NVIC_SystemReset(); }
-  LastTime=Time; } 
+  LastTime=Time; }
+
+#ifdef WITH_LORAWAN
+static void PrintLoRaWAN()
+{ if(!xSemaphoreTake(CONS_Mutex, 100)) return;
+  bool Joined = (WANdev.State>>1)&1;
+  const char *State = Joined?"Conn.":"not-Conn.";
+  if(!WANdev.Enable) State = "Disabled";
+  Serial.printf("LoRaWAN: %s", State);
+  if(Joined) Serial.printf(" %08X:%08X", WANdev.HomeNetID, WANdev.DevAddr);
+  Serial.printf(" Nonce:%08X Up:%u Dn:%d Tx:%u Rx:%u %ddBm %+4.1fdB",
+           WANdev.DevNonce, WANdev.UpCount, WANdev.DnCount, WANdev.TxCount, WANdev.RxCount,
+           WANdev.RxRSSI, 0.25*WANdev.RxSNR);
+  Serial.printf("\n");
+  xSemaphoreGive(CONS_Mutex); }
+#endif
 
 static void ProcessCtrlL(void)
 {
@@ -885,6 +900,7 @@ static int ProcessInput(void)
   const uint8_t CtrlP = 'P'-'@';
   const uint8_t CtrlS = 'S'-'@';
   const uint8_t CtrlT = 'T'-'@';
+  const uint8_t CtrlW = 'W'-'@';
   const uint8_t CtrlX = 'X'-'@';
 
   int Count=0;
@@ -895,6 +911,9 @@ static int ProcessInput(void)
     if(Byte==CtrlF) LogFS_listRoot(Serial);                         // if Ctrl-F: list external flash root
     if(Byte==CtrlL) ProcessCtrlL();                                  // if Ctrl-L: list log files
     if(Byte==CtrlO) ProcessCtrlO();                                  // double Ctrl-O formats external flash FAT
+#ifdef WITH_LORAWAN
+    if(Byte==CtrlW) PrintLoRaWAN();
+#endif
 #ifdef WITH_TASK_STATS
     if(Byte==CtrlS) ProcessCtrlS();                                  // print FreeRTOS task statistics
 #endif

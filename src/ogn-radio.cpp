@@ -3,6 +3,7 @@
 #ifdef WITH_OGN
 
 // #define WITH_LORAWAN_DEBUG  /// to debug the TTN code
+// #define RADIO_SWITCH_DEBUG  /// to debug switching times between modulations and systems
 
 #include <RadioLib.h>
 #include "ogn-radio.h"
@@ -105,16 +106,17 @@ static bool Radio_IRQ(void) { return digitalRead(Radio_PinIRQ1); }
 static LR1110 Radio = new Module(Radio_PinCS, Radio_PinIRQ1, Radio_PinRST, Radio_PinBusy);
 static bool Radio_IRQ(void) { return digitalRead(Radio_PinIRQ1); }
  const char *Radio_ChipType = "LR1110";
+// T1000-E needs DIO8 high in RX/TX to connect the RF path; DIO7 is used by GNSS mode.
 static const uint32_t Radio_RFSwitchPins[] = { RADIOLIB_LR11X0_DIO5, RADIOLIB_LR11X0_DIO6,
-                                               RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC };
+                                               RADIOLIB_LR11X0_DIO7, RADIOLIB_LR11X0_DIO8, RADIOLIB_NC };
 static const Module::RfSwitchMode_t Radio_RFSwitchTable[] = {
-  { LR11x0::MODE_STBY,  { LOW,  LOW  } },
-  { LR11x0::MODE_RX,    { HIGH, LOW  } },
-  { LR11x0::MODE_TX,    { HIGH, HIGH } },
-  { LR11x0::MODE_TX_HP, { LOW,  HIGH } },
-  { LR11x0::MODE_TX_HF, { LOW,  LOW  } },
-  { LR11x0::MODE_GNSS,  { LOW,  LOW  } },
-  { LR11x0::MODE_WIFI,  { LOW,  LOW  } },
+  { LR11x0::MODE_STBY,  { LOW,  LOW,  LOW,  LOW  } },
+  { LR11x0::MODE_RX,    { HIGH, LOW,  LOW,  HIGH } },
+  { LR11x0::MODE_TX,    { HIGH, HIGH, LOW,  HIGH } },
+  { LR11x0::MODE_TX_HP, { LOW,  HIGH, LOW,  HIGH } },
+  { LR11x0::MODE_TX_HF, { LOW,  LOW,  LOW,  LOW  } },
+  { LR11x0::MODE_GNSS,  { LOW,  LOW,  HIGH, LOW  } },
+  { LR11x0::MODE_WIFI,  { LOW,  LOW,  LOW,  LOW  } },
   END_OF_MODE_TABLE,
 };
 #endif
@@ -210,6 +212,27 @@ static void Radio_Cache_Clear(void)
   Radio_Cache_PacketLen = 0xFF;
 #endif
 }
+
+#if defined(WITH_SX1262) || defined(WITH_LR1110)
+static int Radio_SwitchModem(bool ToLoRa)
+{ bool WasLoRa=Radio_IsLoRaMode();
+  bool WasFSK=Radio_IsFSKMode();
+  if((ToLoRa && WasLoRa) || (!ToLoRa && WasFSK)) return RADIOLIB_ERR_NONE;
+  const char *From=WasLoRa ? "LoRa" : WasFSK ? "GFSK" : "other";
+  const char *To=ToLoRa ? "LoRa" : "GFSK";
+  uint32_t Start=millis();
+#ifdef WITH_LR1110
+  int State=Radio.setPacketType(ToLoRa ? RADIOLIB_LR11X0_PACKET_TYPE_LORA : RADIOLIB_LR11X0_PACKET_TYPE_GFSK);
+#else
+  int State=Radio.setModem(ToLoRa ? RADIOLIB_MODEM_LORA : RADIOLIB_MODEM_FSK);
+#endif
+  uint32_t Duration=millis()-Start;
+  if(State==RADIOLIB_ERR_NONE) Radio_Cache_Clear();
+#ifdef WITH_LORAWAN_DEBUG
+  printf("Radio switch %s->%s duration=%lums result=%d\n", From, To, (unsigned long)Duration, State);
+#endif
+  return State; }
+#endif
 
 #if defined(WITH_SX1276) && defined(WITH_SX1276_AFC)
 static int Radio_setupAFC(uint32_t Bandwidth)
@@ -467,13 +490,11 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
 #endif
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_GFSK)
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsFSKMode())
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_0_5);                 // [BT]   FSK modulation shaping
@@ -539,7 +560,9 @@ static int Radio_ConfigManchFSK(uint8_t PktLen, bool RxMode, const uint8_t *SYNC
   if(State) ErrState=State;
 #endif
   msDead = millis()-msDead; Radio_msDeadTime += msDead;
-  // Serial.printf("Radio_ConfigManchFSK() %ums\n", msDead);
+#ifdef RADIO_SWITCH_DEBUG
+  Serial.printf("Radio_ConfigManchFSK() %ums\n", msDead);
+#endif
   return ErrState; }                                                   // this call takes 18-19 ms
 
 static int ManchEncode(uint8_t *Out, const uint8_t *Inp, uint8_t InpLen) // Encode packet bytes as Manchester
@@ -611,13 +634,11 @@ static int Radio_ConfigLDR(uint8_t PktLen=PAW_Packet::Size+7, bool RxMode=0, con
 #endif
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_GFSK)
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsFSKMode())
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_1_0);                 // [BT]   FSK modulation shaping
@@ -665,7 +686,9 @@ static int Radio_ConfigLDR(uint8_t PktLen=PAW_Packet::Size+7, bool RxMode=0, con
   if(State) ErrState=State;
 #endif
   msDead = millis()-msDead; Radio_msDeadTime += msDead;
-  // Serial.printf("Radio_ConfigLDR() %ums\n", msDead);
+#ifdef RADIO_SWITCH_DEBUG
+  Serial.printf("Radio_ConfigLDR() %ums\n", msDead);
+#endif
   return ErrState; }                                                // this call takes 18-19 ms
 
 static int Radio_TxLDR(const uint8_t *Packet, uint8_t PktSize=24)   // transmit a PilotAware packet
@@ -699,13 +722,11 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
 #endif
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_GFSK)
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsFSKMode())
-  { State=Radio.setModem(RADIOLIB_MODEM_FSK);
-    if(State==0) Radio_Cache_Clear(); }
+  { State=Radio_SwitchModem(false); }
 #endif
   if(State) ErrState=State;
   State=Radio_setDataShaping(RADIOLIB_SHAPING_0_5);                 // [BT]   FSK modulation shaping
@@ -770,7 +791,11 @@ static int Radio_ConfigHDR(uint8_t PktLen, bool RxMode, const uint8_t *SYNC, uin
   State=Radio_SetRxBoostedGainMode();
   if(State) ErrState=State;
 #endif
-  msDead = millis()-msDead; Radio_msDeadTime += msDead;
+  msDead = millis()-msDead;
+#ifdef RADIO_SWITCH_DEBUG
+  Serial.printf("Radio_ConfigHDR() %ums\n", msDead);
+#endif
+  Radio_msDeadTime += msDead;
   return ErrState; }
 
 static int Radio_TxHDR(const uint8_t *Packet, uint8_t Len)                // transmit a packet on the O-Band/HDR
@@ -993,9 +1018,7 @@ static void Radio_ConfigLoRa(uint32_t BW, uint8_t SF, uint8_t PreambleLen, uint8
   // first switch to LoRa mode
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_LORA)
-  { uint32_t msDead=millis();
-    int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
   //          Spreadng Factor,   Bandwidth,               Coding Rate,  low-data-rate-optimize
   // int Ret1=Radio.setModulationParams(7, RADIOLIB_SX126X_LORA_BW_250_0, 4+CRa, RADIOLIB_SX126X_LORA_LOW_DATA_RATE_OPTIMIZE_OFF);
   //              Preamble length, CRC-type,      Payload (max) size, Header-Type,                           Invert-IQ
@@ -1005,8 +1028,7 @@ static void Radio_ConfigLoRa(uint32_t BW, uint8_t SF, uint8_t PreambleLen, uint8
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsLoRaMode())
-  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
 #endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
@@ -1033,8 +1055,11 @@ static void Radio_ConfigLoRa(uint32_t BW, uint8_t SF, uint8_t PreambleLen, uint8
   Radio_setSyncWord(Sync);
   Radio_SetRxBoostedGainMode();
 #endif
-  msDead = millis()-msDead; Radio_msDeadTime+=msDead;
-}
+  msDead = millis()-msDead;
+#ifdef RADIO_SWITCH_DEBUG
+  Serial.printf("Radio_ConfigLoRa() %ums\n", msDead);
+#endif
+  Radio_msDeadTime+=msDead; }
 
 #ifdef WITH_MESHT
 static void Radio_ConfigMESHT(uint8_t CRa=1) { Radio_ConfigLoRa(250000, 7, 16, 0x2B, CRa); } // 8 preamble symbols, SYNC=0x2B
@@ -1118,8 +1143,7 @@ static void Radio_ConfigFANET(uint8_t CRa=4)                       // setup Radi
 {                                                                  // first swith to LoRa mode
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_LORA)
-  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
   //          Spreadng Factor,   Bandwidth,               Coding Rate,  low-data-rate-optimize
   Radio.setModulationParams(7, RADIOLIB_SX126X_LORA_BW_250_0, 4+CRa, RADIOLIB_SX126X_LORA_LOW_DATA_RATE_OPTIMIZE_OFF);
   //          Preamble length, CRC-type,      Payload (max) size, Header-Type,                    Invert-IQ
@@ -1127,8 +1151,7 @@ static void Radio_ConfigFANET(uint8_t CRa=4)                       // setup Radi
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsLoRaMode())
-  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
 #endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
@@ -1247,6 +1270,7 @@ static uint32_t Radio_TxLoRaWAN(uint8_t *Packet, uint8_t PktLen)
 }
 
 static const uint32_t LoRaWAN_DownlinkLateGraceMs=50; // [ms] tolerate downlink preamble starting this late after the scheduled window
+static const int32_t LoRaWAN_RxPrepareMs=800;           // [ms] allow the LR1110 mode switch and RF slot to finish
 
 static uint32_t Radio_LoRaWANHeaderDetectMs(uint8_t SF, uint32_t BW)
 { if(!BW || SF>12) return 0;
@@ -1338,8 +1362,7 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
 { uint32_t msDead = millis();
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_LORA)
-  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
   //          Spreadng Factor,   Bandwidth,               Coding Rate,  low-data-rate-optimize
   // Radio.setModulationParams(7, RADIOLIB_SX126X_LORA_BW_125_0, 4+CRa, RADIOLIB_SX126X_LORA_LOW_DATA_RATE_OPTIMIZE_OFF);
   //          Preamble length, CRC-type,                                                Payload (max) size, Header-Type,
@@ -1348,8 +1371,7 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
 #endif
 #ifdef WITH_LR1110
   if(!Radio_IsLoRaMode())
-  { int State=Radio.setModem(RADIOLIB_MODEM_LORA);
-    if(State==0) Radio_Cache_Clear(); }
+  { (void)Radio_SwitchModem(true); }
 #endif
 #ifdef WITH_SX1276
   if(Radio.getActiveModem()!=RADIOLIB_SX127X_LORA)
@@ -1375,7 +1397,11 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
   Radio_setPreambleLength(8);
   Radio_setCRC(TX);                            // uplink with CRC, downlink without CRC
 
-  msDead=millis()-msDead; Radio_msDeadTime+=msDead;
+  msDead=millis()-msDead;
+#ifdef RADIO_SWITCH_DEBUG
+  Serial.printf("Radio_ConfigLoRaWAN() %ums\n", msDead);
+#endif
+  Radio_msDeadTime+=msDead;
 
   const uint32_t BaseFreq = 867100000;         // [Hz]
   const uint32_t ChanStep =    200000;         // [Hz]
@@ -1394,9 +1420,20 @@ static bool Radio_LoRaWANSchedule(uint32_t SysTime, uint32_t msTime, uint32_t &S
   if(WANtx) SlotLen=1100-msTime;                            // if decision to transmit then stop the time slot a bit earlier
   else if((WANdev.State==1 || WANdev.State==3) && WAN_RxWindow) // if waiting for a reply
   { int32_t RespLeft=(int32_t)(WAN_RespTick-(uint32_t)millis()); // and the reply time getting close
-    if(RespLeft>0 && RespLeft<1000)
-    { SlotLen=RespLeft-40;                                 // leave time to switch modes and start RX
-      if(SlotLen<100) WANnearRx=1; } }
+    if(RespLeft<1000)
+    { int32_t UntilPrepare=RespLeft-LoRaWAN_RxPrepareMs;
+      if(UntilPrepare<=0)
+      { SlotLen=20; WANnearRx=1; }                          // short FSK slot, then enter the WAN receive window
+      else
+      { SlotLen=(uint32_t)UntilPrepare;
+        if(SlotLen<100) WANnearRx=1; }
+#ifdef WITH_LORAWAN_DEBUG
+      printf("LoRaWAN RX%u schedule now=%lu due=%lu delta=%ld slot=%lu prepare=%ld\n",
+             WAN_RxWindow, (unsigned long)millis(), (unsigned long)WAN_RespTick,
+             (long)RespLeft, (unsigned long)SlotLen, (long)LoRaWAN_RxPrepareMs);
+#endif
+    }
+  }
   return WANtx; }
 
 // static void Radio_LoRaWANService(bool WANtx, const OGN_TxPacket<OGN_Packet> *OgnPacket1,
@@ -1405,8 +1442,14 @@ static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
 { bool WAN_SaveNeeded=0;
   if(WANtx)
   { XorShift64(Random.Word);                                // random
-    WANdev.Chan=Random.RX&7;                                // choose random channel
-    uint8_t CRa=4; if(Flight.inFlight()) CRa=1;              // set stronger Coding Rate when on the ground
+    if(WANdev.State==0)
+      WANdev.Chan=5+(Random.RX%3);                          // EU868 OTAA joins use default channels 868.1/868.3/868.5 MHz
+    else WANdev.Chan=Random.RX&7;                           // after joining, use TTN's full 867.1-868.5 MHz channel set
+#ifdef WITH_LORAWAN_DEBUG
+    printf("LoRaWAN TX setup chan=%u freq=%lu SF=7 BW=125 CR=4/5\n",
+           WANdev.Chan, (unsigned long)(867100000+200000*WANdev.Chan));
+#endif
+    uint8_t CRa=1;                                           // LoRaWAN requires coding rate 4/5
     Radio_ConfigLoRaWAN(WANdev.Chan, 1, Parameters.TxPower, CRa); // setup for LoRaWAN on given channel
     bool Busy=Radio.scanChannel()==RADIOLIB_LORA_DETECTED; // LoRa listen-before-talk
     if(Busy)
@@ -1467,7 +1510,7 @@ static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
   uint32_t Time=millis();
   int32_t RespLeft=(int32_t)(WAN_RespTick-Time);
   if((WANdev.State==1 || WANdev.State==3) && WAN_RxWindow)
-  { if(RespLeft<=80 && RespLeft>=-40) WANrx=1;
+  { if(RespLeft<=LoRaWAN_RxPrepareMs && RespLeft>=-100) WANrx=1;
     else if(RespLeft < -100) WANmissed=1; }
   if(WANrx)
   { uint8_t SF=7;
@@ -1481,15 +1524,17 @@ static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
         SF=12-(5-Offset); } }
     else
     { SF=9; Freq=869525000; }                              // [Hz] TTN EU_863_870_TTN RX2: DR3/SF9
+    uint32_t ConfigStart=millis();
     Radio_ConfigLoRaWAN(WANdev.Chan, 0, Parameters.TxPower, 1, SF, BW, Freq);
+    uint32_t ConfigMs=millis()-ConfigStart;
     Time=millis();
     RespLeft=(int32_t)(WAN_RespTick-Time);
     int32_t msMaxTime=RespLeft+260;
     if(msMaxTime<220) msMaxTime=220;
 #ifdef WITH_LORAWAN_DEBUG
-    printf("LoRaWAN RX%u open now=%lu due=%lu delta=%ld SF=%u BW=%lu Freq=%.3f max=%ld\n",
+    printf("LoRaWAN RX%u open now=%lu due=%lu delta=%ld setup=%lu SF=%u BW=%lu Freq=%.3f max=%ld\n",
            WAN_RxWindow, (unsigned long)Time, (unsigned long)WAN_RespTick,
-           (long)RespLeft, SF, (unsigned long)BW/1000,
+           (long)RespLeft, (unsigned long)ConfigMs, SF, (unsigned long)BW/1000,
            1e-6*(Freq ? Freq : 867100000+200000*WANdev.Chan),
            (long)msMaxTime);
 #endif
@@ -2021,6 +2066,9 @@ void Radio_Task(void *Parms)
              // FNT_TxFIFO.isCorrupt()?'!':'_', FNT_RxFIFO.isCorrupt()?'!':'_',
              // OGN_TxFIFO.isCorrupt()?'!':'_', ADSL_TxFIFO.isCorrupt()?'!':'_',
              // FSK_RxFIFO.isCorrupt()?'!':'_', PAW_TxFIFO.isCorrupt()?'!':'_');
+#ifdef RADIO_SWITCH_DEBUG
+    Serial.printf("Live:%u Dead:%u [ms] Packets:%u\n", Radio_msLiveTime, Radio_msDeadTime, PktCountSum);
+#endif
     PktCountSum=0; Radio_msLiveTime=0; Radio_msDeadTime=0;
 #ifdef CONS_OUTPUT
     if(Parameters.Verbose>0 && CONS_UART_isConnected() && xSemaphoreTake(CONS_Mutex, 30))
