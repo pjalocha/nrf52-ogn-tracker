@@ -832,10 +832,10 @@ static void ProcessCtrlX(void)
 static void PrintLoRaWAN()
 { if(!xSemaphoreTake(CONS_Mutex, 100)) return;
   bool Joined = (WANdev.State>>1)&1;
-  const char *State = Joined?"Conn.":"not-Conn.";
+  const char *State = Joined?"Addr:":"Not-Joined";
   if(!WANdev.Enable) State = "Disabled";
   Serial.printf("LoRaWAN: %s", State);
-  if(Joined) Serial.printf(" %08X:%08X", WANdev.HomeNetID, WANdev.DevAddr);
+  if(Joined) Serial.printf(" %02X:%08X", WANdev.HomeNetID, WANdev.DevAddr);
   Serial.printf(" Nonce:%08X Up:%u Dn:%d Tx:%u Rx:%u %ddBm %+4.1fdB",
            WANdev.DevNonce, WANdev.UpCount, WANdev.DnCount, WANdev.TxCount, WANdev.RxCount,
            WANdev.RxRSSI, 0.25*WANdev.RxSNR);
