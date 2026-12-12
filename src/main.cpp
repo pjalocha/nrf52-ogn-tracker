@@ -374,6 +374,11 @@ int PPS_Print(char *Line)
 void GPS_UART_Init(uint32_t BaudRate)
 { // gps_baud_rate = BaudRate;
   // Serial1.end();
+#if defined(WITH_T1000E)
+  // UARTE requires TX to be an output and idle high before it is enabled.
+  digitalWrite(GPS_PinTx, HIGH);
+  pinMode(GPS_PinTx, OUTPUT);
+#endif
   Serial1.setPins(GPS_PinRx, GPS_PinTx);
   Serial1.begin(BaudRate);
 #if defined(WITH_T1000E)
@@ -438,6 +443,9 @@ int GPS_UART_Read(uint8_t *Data, int Max)
 
 void GPS_UART_Write(char Byte)
 { Serial1.write((uint8_t)Byte); }
+
+int GPS_UART_Write(const char *Byte, int Len)
+{ return Serial1.write((const uint8_t *)Byte, Len); }
 
 void GPS_UART_Flush(int MaxWait)
 { uint32_t start = millis();

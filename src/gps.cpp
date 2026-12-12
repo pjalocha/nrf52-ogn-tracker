@@ -235,25 +235,28 @@ static void GPS_LockEnd(void)                       // called when GPS looses a 
 
 // ----------------------------------------------------------------------------
 
-static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data on the serial port
-{ GPS_Burst.Active=1;
-  Burst_Tick=xTaskGetTickCount();
-  GPS_TimeSync.Norm(Burst_Tick);
-  if(CharDelay) Burst_Tick -= (CharDelay*10000UL)/GPS_BaudRate;          // [ms] correct for the data already received on the GPS port
-  // Serial.printf("GPS_BurstStart(%d) Burst_Tick-SysTime:%lums Sync:%lus:%lums\n",
-  //    CharDelay, Burst_Tick-GPS_TimeSync.sysTime, GPS_TimeSync.UTC, GPS_TimeSync.sysTime); ///
-#ifdef DEBUG_PRINT
-  if(xSemaphoreTake(CONS_Mutex, 25))
-  { Format_UnsDec(CONS_UART_Write, TimeSync_Time(Burst_Tick)%60, 2);
-    CONS_UART_Write('.');
-    Format_UnsDec(CONS_UART_Write, TimeSync_msTime(Burst_Tick), 3);
-    Format_String(CONS_UART_Write, " -> GPS_BurstStart   () GPS:");
-    Format_Hex(CONS_UART_Write, GPS_Status.Flags);
-    Format_String(CONS_UART_Write, "\n");
-    xSemaphoreGive(CONS_Mutex); }
+#ifdef WITH_GPS_PAIR
+static const char *GPS_Config[] =
+{ // "$PAIR062,0,1", // GGA on
+  // "$PAIR062,1,0", // GLL off
+  "$PAIR062,2,1", // GSA on
+  "$PAIR062,3,5", // GSV every 5th position
+  // "$PAIR062,4,1", // RMC on
+  // "$PAIR062,5,0", // VTG off
+  // "$PAIR062,6,0", // ZDA off
+  // "$PQTMCFGMSGRATE,W,PQTMANTENNASTATUS,0,3", // disable periodic message about the antenna status
+  0 } ;
+static uint8_t GPS_Config_Idx=0;
+
+static const char *GPS_Config_Cmd(void)
+{ const char *Cmd = GPS_Config[GPS_Config_Idx];
+  if(Cmd==0) return 0;
+  GPS_Config_Idx++; return Cmd; }
 #endif
+
 #ifdef WITH_GPS_CONFIG
-  static uint16_t QueryWait=0;
+static void GPS_ConfigCheck(void)
+{ static uint16_t QueryWait=0;
   if(GPS_Status.NMEA || GPS_Status.UBX)                                  // if there is communication with the GPS already
   { if(QueryWait)
     { QueryWait--; }
@@ -310,6 +313,25 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
 #endif
 #ifdef WITH_GPS_PAIR
+        const char *Cmd = GPS_Config_Cmd();
+        if(Cmd==0)
+        { strcpy(GPS_Cmd, "$PAIR080,");                                  // set navigation mode
+          uint8_t Len = strlen(GPS_Cmd);
+          GPS_Cmd[Len++]='0'+Parameters.NavMode;
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          GPS_UART_Write(GPS_Cmd, Len);
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          // Serial.printf("GPS <- [%d] %s", Len, GPS_Cmd);
+          GPS_Status.ModeConfig=1; }
+        else
+        { strcpy(GPS_Cmd, Cmd);
+          uint8_t Len = strlen(GPS_Cmd);
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          GPS_UART_Write(GPS_Cmd, Len);
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          // Serial.printf("GPS <- [%d] %s", Len, GPS_Cmd);
+        }
+/*
         if(Parameters.NavRate)
         { strcpy(GPS_Cmd, "$PAIR050,");                                  // set navigation update rate [Hz]
           uint8_t Len = strlen(GPS_Cmd);
@@ -324,36 +346,8 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
           GPS_Cmd[Len++]='0'+Parameters.NavMode;
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          GPS_Status.ModeConfig=1;
-        }
-        { strcpy(GPS_Cmd, "$PAIR062,0,1"); uint8_t Len = strlen(GPS_Cmd); // GGA on
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,1,0"); Len = strlen(GPS_Cmd);        // GLL off
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,2,1"); Len = strlen(GPS_Cmd);        // GSA on
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,3,1"); Len = strlen(GPS_Cmd);        // GSV every position fix
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR063,3"); Len = strlen(GPS_Cmd);          // query the active GSV output rate
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,4,1"); Len = strlen(GPS_Cmd);        // RMC on
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,5,0"); Len = strlen(GPS_Cmd);        // VTG off
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PAIR062,6,0"); Len = strlen(GPS_Cmd);        // ZDA off
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-          strcpy(GPS_Cmd, "$PQTMCFGMSGRATE,W,PQTMANTENNASTATUS,0,3"); Len = strlen(GPS_Cmd);
-          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
-        }
+          GPS_Status.ModeConfig=1; }
+*/
 #endif
 #ifdef WITH_GPS_PCAS
         { uint8_t Len = Format_String(GPS_Cmd, "$PCAS03,1,0,5,5,1,0,0,0");
@@ -513,12 +507,35 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
         // GPS_UART_Flush(500);                                                 // wait for all data to be sent to the GPS
         // GPS_UART_SetBaudrate(GPS_TargetBaudRate); GPS_BaudRate=GPS_TargetBaudRate;   // switch serial port to the new baudrate
       }
-
+#ifdef WITH_GPS_UBX
       QueryWait=30; if(Parameters.NavRate) QueryWait*=Parameters.NavRate;
+#endif
     }
   }
   else { QueryWait=0; }
 #endif // WITH_GPS_CONFIG
+}
+
+static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data on the serial port
+{ GPS_Burst.Active=1;
+  Burst_Tick=xTaskGetTickCount();
+  GPS_TimeSync.Norm(Burst_Tick);
+  if(CharDelay) Burst_Tick -= (CharDelay*10000UL)/GPS_BaudRate;          // [ms] correct for the data already received on the GPS port
+  // Serial.printf("GPS_BurstStart(%d) Burst_Tick-SysTime:%lums Sync:%lus:%lums\n",
+  //    CharDelay, Burst_Tick-GPS_TimeSync.sysTime, GPS_TimeSync.UTC, GPS_TimeSync.sysTime); ///
+#ifdef DEBUG_PRINT
+  if(xSemaphoreTake(CONS_Mutex, 25))
+  { Format_UnsDec(CONS_UART_Write, TimeSync_Time(Burst_Tick)%60, 2);
+    CONS_UART_Write('.');
+    Format_UnsDec(CONS_UART_Write, TimeSync_msTime(Burst_Tick), 3);
+    Format_String(CONS_UART_Write, " -> GPS_BurstStart   () GPS:");
+    Format_Hex(CONS_UART_Write, GPS_Status.Flags);
+    Format_String(CONS_UART_Write, "\n");
+    xSemaphoreGive(CONS_Mutex); }
+#endif
+#ifdef WITH_GPS_CONFIG
+  GPS_ConfigCheck();
+#endif
 }
 
 static void GPS_Random_Update(uint8_t Bit)
@@ -710,7 +727,8 @@ static void GPS_BurstEnd(void)                                             // wh
     Format_String(CONS_UART_Write, "\n");
     xSemaphoreGive(CONS_Mutex); }
 #endif
-  GPS_Burst.Flags=0; }                                                     // clear all flags: active and complete
+  GPS_Burst.Flags=0;       // clear all flags: active and complete
+}
 
 // ----------------------------------------------------------------------------
 

@@ -153,10 +153,11 @@ int  CONS_UART_Read(uint8_t &Byte);
 void CONS_UART_Write(char Byte);
 int  CONS_UART_Free(void);
 
-int GPS_UART_Full(void);
-int GPS_UART_Read(uint8_t &Byte);
-int GPS_UART_Read(uint8_t *Data, int Max);
+int  GPS_UART_Full(void);
+int  GPS_UART_Read(uint8_t &Byte);
+int  GPS_UART_Read(uint8_t *Data, int Max);
 void GPS_UART_Write(char Byte);
+int  GPS_UART_Write(const char *Byte, int Len);
 void GPS_UART_Flush(int MaxWait);
 void GPS_UART_SetBaudrate(int BaudRate);
 void GPS_UART_Init(uint32_t BaudRate = 115200);
