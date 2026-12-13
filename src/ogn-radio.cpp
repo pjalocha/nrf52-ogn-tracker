@@ -1221,6 +1221,7 @@ static uint32_t WAN_RespTick=0;                           // [msec]
 static uint8_t  WAN_RxWindow=0;                           // 0:none, 1:RX1, 2:RX2
 static uint32_t WAN_LastTxTime=0;                         // [ms]
 static bool     WAN_Retry=false;                          // retry after a busy LoRa channel
+static uint8_t  WAN_SF=0;
 
 bool Radio_LoRaWANInit(void)
 { if(WAN_RegisterQueue) return true;
@@ -1361,7 +1362,8 @@ static int Radio_RxLoRaWAN(uint8_t *Packet, uint8_t MaxPktLen, uint32_t msTimeLe
 #endif
   return PktLen; } // return packet size when valid packet received
 
-static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t CRa=1, uint8_t SF=7, uint32_t BW=125000, uint32_t Freq=0)
+static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower,
+                                uint8_t CRa, uint8_t SF, uint32_t BW, uint32_t Freq=0)
 { uint32_t msDead = millis();
 #ifdef WITH_SX1262
   if(Radio.getPacketType()!=RADIOLIB_SX126X_PACKET_TYPE_LORA)
@@ -1412,17 +1414,26 @@ static void Radio_ConfigLoRaWAN(uint8_t Chan, bool TX, int16_t TxPower, uint8_t 
   if(TX) Radio_setOutputPower(TxPower); }
 
 //                               current millis(), ms after PPS, time left before end of slot,
-static bool Radio_LoRaWANSchedule(uint32_t SysTime, uint32_t msTime, uint32_t &SlotLen, bool &WANnearRx, bool HasOgnPacket)
+static bool Radio_LoRaWANSchedule(uint32_t SysTime, uint32_t msTime,
+                                 uint32_t &SlotLen, bool &WANnearRx, bool HasOgnPacket)
 { XorShift64(Random.Word);
   uint32_t TxAge=SysTime-WAN_LastTxTime;                    // [ms]
   uint32_t TxAgeLimit=200000;                               // [ms] less frequent TTN position while on the ground
-  if(Flight.inFlight()) TxAgeLimit = LookOut_AlarmLevel==0 ? 20000:50000; // [ms] more frequent TTN positions while in flight
+  bool InFlight = Flight.inFlight();
+  if(InFlight) TxAgeLimit = LookOut_AlarmLevel==0 ? 20000:50000; // [ms] more frequent TTN positions while in flight
   TxAgeLimit+=Random.Word%19999;                            // [ms] randomize by 0..20sec
   bool WANtx=0;
   if((WAN_Retry || TxAge>TxAgeLimit) && WANdev.Enable && Parameters.TxWAN && Radio_FreqPlan.Plan<=1)
   { if(WANdev.State==0 || (WANdev.State==2 && HasOgnPacket)) WANtx=1; }
   if(WANtx)         // if decision to transmit then stop the time slot a bit earlier
-  { if(SlotLen>150) SlotLen-=100; }
+  { WAN_SF=9; if(InFlight) WAN_SF=7;
+    if(WAN_SF==7)
+    { if(SlotLen>150) SlotLen-=100;
+                 else WANtx=0; }
+    if(WAN_SF==9)
+    { if(SlotLen>300) SlotLen-=250;
+                 else WANtx=0; }
+  }
   else if((WANdev.State==1 || WANdev.State==3) && WAN_RxWindow)  // if waiting for a reply
   { int32_t RespLeft=(int32_t)(WAN_RespTick-(uint32_t)millis()); // and the reply time getting close
     if(RespLeft<1000)                                            //
@@ -1441,8 +1452,6 @@ static bool Radio_LoRaWANSchedule(uint32_t SysTime, uint32_t msTime, uint32_t &S
   }
   return WANtx; }  // return the decision to transmit a packet
 
-// static void Radio_LoRaWANService(bool WANtx, const OGN_TxPacket<OGN_Packet> *OgnPacket1,
-//                                  const OGN_TxPacket<OGN_Packet> *OgnPacket2)
 static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
 { bool WAN_SaveNeeded=0;
   if(WANtx)                                                 // if the Service was called for transmission
@@ -1450,12 +1459,12 @@ static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
     if(WANdev.State==0)                                     // if not-joined state
       WANdev.Chan=5+(Random.RX%3);                          // EU868 OTAA joins use default channels 868.1/868.3/868.5 MHz
     else WANdev.Chan=Random.RX&7;                           // after joining, use TTN's full 867.1-868.5 MHz channel set
+    uint8_t CRa=1;                                          // LoRaWAN requires coding rate 4/5
 #ifdef WITH_LORAWAN_DEBUG
-    printf("LoRaWAN TX setup chan=%u freq=%lu SF=7 BW=125 CR=4/5\n",
-           WANdev.Chan, (unsigned long)(867100000+200000*WANdev.Chan));
+    printf("LoRaWAN TX setup chan:%u freq:%lu SF:%u BW=125 CR=4/5\n",
+           WANdev.Chan, WAN_SF, (unsigned long)(867100000+200000*WANdev.Chan));
 #endif
-    uint8_t CRa=1;                                           // LoRaWAN requires coding rate 4/5
-    Radio_ConfigLoRaWAN(WANdev.Chan, 1, Parameters.TxPower, CRa); // setup for LoRaWAN on given channel
+    Radio_ConfigLoRaWAN(WANdev.Chan, 1, Parameters.TxPower, CRa, WAN_SF, 125000); // setup for LoRaWAN for transmission
     bool Busy=Radio.scanChannel()==RADIOLIB_LORA_DETECTED; // LoRa listen-before-talk
     if(Busy)
     { WAN_Retry=true; }
@@ -1519,19 +1528,19 @@ static void Radio_LoRaWANService(bool WANtx, const OGN_Packet *OGN)
   { if(RespLeft<=LoRaWAN_RxPrepareMs && RespLeft>=-100) WANrx=1;
     else if(RespLeft < -100) WANmissed=1; }
   if(WANrx)
-  { uint8_t SF=7;
+  { uint8_t SF=WAN_SF;
     uint32_t BW=125000;
     uint32_t Freq=0;
     if(WAN_RxWindow==1)                                      // RX1 follows the uplink channel and DR offset
-    { if(WANdev.State==1) SF=7;                              // join-accept RX1 uses the join-request data rate
+    { if(WANdev.State==1) SF=WAN_SF;                         // join-accept RX1 uses the join-request data rate
       else
       { uint8_t Offset=(WANdev.DLsetting>>4)&0x07;
-        if(Offset>5) Offset=5;
-        SF=12-(5-Offset); } }
+        SF = WAN_SF+Offset; if(SF>12) SF=12; }
+    }
     else                                                   // 2nd Rx-Window on 869.525MHz
     { SF=9; Freq=869525000; }                              // [Hz] TTN EU_863_870_TTN RX2: DR3/SF9
     uint32_t ConfigStart=millis();
-    Radio_ConfigLoRaWAN(WANdev.Chan, 0, Parameters.TxPower, 1, SF, BW, Freq);
+    Radio_ConfigLoRaWAN(WANdev.Chan, 0, Parameters.TxPower, 1, SF, BW, Freq);  // LoRaWAN for reception
     uint32_t ConfigMs=millis()-ConfigStart;
     Time=millis();
     RespLeft=(int32_t)(WAN_RespTick-Time);
@@ -2034,7 +2043,7 @@ void Radio_Task(void *Parms)
          else { TxChan=OGN_Chan; TxProt=Radio_SysID_OGN; RxProt=Radio_SysID_OGN; }
     }
 
-         if(SlotLen<(WANnearRx ? 20 : 100)) SlotLen=WANnearRx ? 20 : 100;
+         if(SlotLen<(WANnearRx ? 20 : 50)) SlotLen=WANnearRx ? 20 : 50;
     else if(SlotLen>400) SlotLen=400;
     // Serial.printf("Slot #1: %u:%4d => %3dms\n", TimeRef.UTC, msTime, SlotLen); ///
     PktCount+=Radio_Slot(TxChan, TxPwr, SlotLen, TxPkt, TxProt, TxChan, RxProt, TimeRef);

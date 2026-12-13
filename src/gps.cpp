@@ -320,7 +320,6 @@ static void GPS_ConfigCheck(void)
           GPS_Cmd[Len++]='0'+Parameters.NavMode;
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           GPS_UART_Write(GPS_Cmd, Len);
-          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
           // Serial.printf("GPS <- [%d] %s", Len, GPS_Cmd);
           GPS_Status.ModeConfig=1; }
         else
@@ -328,7 +327,6 @@ static void GPS_ConfigCheck(void)
           uint8_t Len = strlen(GPS_Cmd);
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
           GPS_UART_Write(GPS_Cmd, Len);
-          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
           // Serial.printf("GPS <- [%d] %s", Len, GPS_Cmd);
         }
 /*
@@ -353,20 +351,26 @@ static void GPS_ConfigCheck(void)
         { uint8_t Len = Format_String(GPS_Cmd, "$PCAS03,1,0,5,5,1,0,0,0");
           // $PCAS03,nGGA,nGLL,nGSA,nGSV,nRMC,nVTG,nZDA,nTXT // rate to send each NMEA type
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
         { uint8_t Len = Format_String(GPS_Cmd, "$PCAS04,7");
           // $PCAS04,Mode      // 1=GPS, 2=BDS, 3=GPS+BDS, 4=GLONASS, 5=GPS+GLONASS, 6=BDS+GLONASS, 7=GPS+BDS+GLONASS
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
 #endif
 #ifdef WITH_GPS_MTK
         Format_String(GPS_UART_Write, "\r\n\r\n");                       // apparently this is needed, otherwise the next command is missed
         { uint8_t Len = Format_String(GPS_Cmd, "$PMTK314,0,1,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0"); // GLL,RMC,VTG,GGA,GSA,GSV,...
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
         if(Parameters.NavRate)
         { // uint8_t Len = Format_String(GPS_Cmd, "$PMTK220,");          // report rate
           uint8_t Len = Format_String(GPS_Cmd, "$PMTK300,");             // fix rate
@@ -374,19 +378,19 @@ static void GPS_ConfigCheck(void)
           Len += Format_UnsDec(GPS_Cmd+Len, (uint32_t)OneSec/Parameters.NavRate);
           Len += Format_String(GPS_Cmd+Len, ",0,0,0,0");
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
           // Format_String(CONS_UART_Write, GPS_Cmd, Len, 0); // for debug
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
           GPS_Status.ModeConfig=1; }
         if(Parameters.NavMode)
         { uint8_t Len = Format_String(GPS_Cmd, "$PMTK886,");             // MTK command to change the navigation mode
           GPS_Cmd[Len++]='0'+Parameters.NavMode;
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          // GPS_Cmd[Len++]='\r';
-          // GPS_Cmd[Len++]='\n';
-          GPS_Cmd[Len]=0;
+          // GPS_Cmd[Len]=0;
           // Format_String(CONS_UART_Write, GPS_Cmd, Len, 0);  // for debug
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          GPS_UART_Write(GPS_Cmd, Len);
           GPS_Status.ModeConfig=1; }
         if(Parameters.GNSS)
         { uint8_t Len = Format_String(GPS_Cmd, "$PMTK353,"); // GNSS configuration
@@ -400,9 +404,11 @@ static void GPS_ConfigCheck(void)
           GPS_Cmd[Len++]=',';
           GPS_Cmd[Len++]='0'+Parameters.EnableBEI;   // search (or not) for BAIDOU satellites (not supported yet ?)
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
           // Format_String(CONS_UART_Write, GPS_Cmd, Len, 0); // for debug
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
 #endif // WITH_GPS_MTK
       }
       if(!GPS_Status.BaudConfig)                   // if GPS baud config is not done yet
@@ -435,11 +441,12 @@ static void GPS_ConfigCheck(void)
         { strcpy(GPS_Cmd, "$PAIR864,0,0,");                             // set GPS UART baud rate
           uint8_t Len = strlen(GPS_Cmd);
           Len += Format_UnsDec(GPS_Cmd+Len, GPS_TargetBaudRate);
-          Len += NMEA_AppendCheck(GPS_Cmd, Len);
-          GPS_Cmd[Len++]='\r';
-          GPS_Cmd[Len++]='\n';
-          GPS_Cmd[Len]=0;
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+          Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len++]='\r';
+          // GPS_Cmd[Len++]='\n';
+          // GPS_Cmd[Len]=0;
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
         }
 #endif
 // HTIT GPS:
@@ -482,8 +489,10 @@ static void GPS_ConfigCheck(void)
           uint8_t Len = strlen(GPS_Cmd);
           Len += Format_UnsDec(GPS_Cmd+Len, GPS_TargetBaudRate);
           Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-          GPS_Cmd[Len]=0;
-          Format_String(GPS_UART_Write, GPS_Cmd, Len, 0); }
+          GPS_UART_Write(GPS_Cmd, Len);
+          // GPS_Cmd[Len]=0;
+          // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        }
 #ifdef DEBUG_PRINT
         uint8_t Len = strlen(GPS_Cmd);
         if(xSemaphoreTake(CONS_Mutex, 25))
@@ -499,10 +508,9 @@ static void GPS_ConfigCheck(void)
         strcpy(GPS_Cmd+Len, ",8,1,0");
         Len = strlen(GPS_Cmd);
         Len += NMEA_AppendCheckCRNL(GPS_Cmd, Len);
-        // GPS_Cmd[Len++]='\r';                                                 // this is apparently needed but it should not, as ESP32 does auto-CR ??
-        // GPS_Cmd[Len++]='\n';
-        GPS_Cmd[Len]=0;
-        Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
+        GPS_UART_Write(GPS_Cmd, Len);
+        // GPS_Cmd[Len]=0;
+        // Format_String(GPS_UART_Write, GPS_Cmd, Len, 0);
 #endif // WITH_GPS_SRF
         // GPS_UART_Flush(500);                                                 // wait for all data to be sent to the GPS
         // GPS_UART_SetBaudrate(GPS_TargetBaudRate); GPS_BaudRate=GPS_TargetBaudRate;   // switch serial port to the new baudrate
