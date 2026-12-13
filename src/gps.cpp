@@ -595,8 +595,11 @@ static void GPS_BurstComplete(void)                                   // when GP
         int32_t msDiff = GPS_Pos[GPS_PosIdx].mSec;                         // [ms] fractional second time by the GPS
         if(msDiff>=500) { msDiff-=1000; UnixTime++; }                                      // [ms]
         // Serial.printf("TimeSync_SoftPPS(%u, %u, %d+%d)\n", Burst_Tick, UnixTime, msDiff, Parameters.PPSdelay);
-        int32_t PPSdelay = GPS_Satellites*10+20;
-        if(GPS_SatCnt) PPSdelay=GPS_SatCnt*9+10;                           // heuristic estimate of the BurstStart delay
+        int32_t PPSdelay = 70;    // [ms] delay from the PPS to GPS_BurstStart();
+#ifdef defined(WITH_WIO_TRACKER) || defined(WITH_T_ECHO)
+        PPSdelay = GPS_Satellites*10+20;                                    // the GPS in Wio-Tracker has highly variable delay
+        if(GPS_SatCnt) PPSdelay=GPS_SatCnt*9+10;                            // heuristic estimate of the BurstStart delay
+#endif
         TimeSync_SoftPPS(Burst_Tick, UnixTime, msDiff+PPSdelay);
         // TimeSync_SoftPPS(Burst_Tick, UnixTime, msDiff+Parameters.PPSdelay);  // this is estimate by a setable parameter
         // Serial.printf("GPS_TimeSync: %ums <=> %us\n", GPS_TimeSync.sysTime, GPS_TimeSync.UTC);
