@@ -180,7 +180,7 @@ int  BLE_UART_Free(void) { return BLE_SPP_TxFIFO.Free(); }
 // =======================================================================================================
 
 #if Button_Pin >= 0
-#if defined(WITH_T1000E)
+#if defined(WITH_T1000E) || defined(WITH_MESH_TRACKER_X1)
 static Button2 Button(Button_Pin, INPUT_PULLDOWN, false);
 #else
 static Button2 Button(Button_Pin);
@@ -214,7 +214,7 @@ static void Button_Double(Button2 Butt)
 
 static void Button_Long(Button2 Butt)
 {
-#if defined(WITH_T1000E)
+#if defined(WITH_SHUTDOWN) && (defined(WITH_T1000E) || defined(WITH_MESH_TRACKER_X1))
   (void)Butt;
   Tracker_ShutdownRequest();
 #elif defined(WITH_WIO_TRACKER)
@@ -261,7 +261,7 @@ static void OLED_MenuButton_Long(Button2 Butt)
 
 static void Button_Init(void)
 {
-#if defined(WITH_T1000E)
+#if defined(WITH_T1000E) || defined(WITH_MESH_TRACKER_X1)
   pinMode(Button_Pin, INPUT_PULLDOWN);
 #else
   pinMode(Button_Pin, INPUT);
@@ -374,7 +374,7 @@ int PPS_Print(char *Line)
 void GPS_UART_Init(uint32_t BaudRate)
 { // gps_baud_rate = BaudRate;
   // Serial1.end();
-#if defined(WITH_T1000E)
+#if defined(WITH_T1000E) || defined(WITH_MESH_TRACKER_X1)
   // UARTE requires TX to be an output and idle high before it is enabled.
   digitalWrite(GPS_PinTx, HIGH);
   pinMode(GPS_PinTx, OUTPUT);
@@ -390,6 +390,15 @@ void GPS_UART_Init(uint32_t BaudRate)
   pinMode(GPS_PinRtcInt, OUTPUT);
   digitalWrite(GPS_PinRtcInt, GPS_PinRtcInt_StateOn);
   pinMode(GPS_PinResetBOut, INPUT_PULLUP);
+#endif
+#if defined(WITH_MESH_TRACKER_X1)
+  // Keep the MeshTracker X1 GNSS backup and control inputs in their documented idle states.
+  pinMode(GPS_PinVrtc, OUTPUT);
+  digitalWrite(GPS_PinVrtc, GPS_PinVrtc_StateOn);
+  pinMode(GPS_PinSleepInt, OUTPUT);
+  digitalWrite(GPS_PinSleepInt, GPS_PinSleepInt_StateOn);
+  pinMode(GPS_PinRtcInt, OUTPUT);
+  digitalWrite(GPS_PinRtcInt, GPS_PinRtcInt_StateOn);
 #endif
 #if defined(GPS_PinEna)
   if(GPS_PinEna>=0)
@@ -541,6 +550,10 @@ void setup()
   digitalWrite(Sensor_PowerEnable_Pin, Sensor_PowerEnable_StateOn);
   pinMode(IMU_PinEnable, OUTPUT);
   digitalWrite(IMU_PinEnable, IMU_PinEnable_StateOn);
+#endif
+#ifdef WITH_SPA06
+  pinMode(SPA06_PowerEnable_Pin, OUTPUT);
+  digitalWrite(SPA06_PowerEnable_Pin, SPA06_PowerEnable_StateOn);
 #endif
 
 #ifdef IO_Power_Pin
@@ -946,7 +959,7 @@ static bool Tracker_WaitFor(bool (*Ready)(void), uint32_t TimeoutMS)
     vTaskDelay(pdMS_TO_TICKS(10));
   return Ready(); }
 
-#if !defined(WITH_T1000E)
+#if !defined(WITH_T1000E) && !defined(WITH_MESH_TRACKER_X1)
 static void Tracker_EnterSystemOff(void)
 {
 #ifdef WITH_BLE_SPP
@@ -995,6 +1008,7 @@ static void Tracker_Shutdown(void)
 #if defined(Battery_Enable_Pin)
   digitalWrite(Battery_Enable_Pin, Battery_Enable_StateOn==HIGH ? LOW : HIGH);
 #endif
+#if defined(WITH_T1000E) || defined(WITH_MESH_TRACKER_X1)
 #if defined(WITH_T1000E)
 #if defined(IMU_PinEnable)
   pinMode(IMU_PinEnable, OUTPUT);
@@ -1008,8 +1022,13 @@ static void Tracker_Shutdown(void)
   pinMode(Sensor_PowerEnable_Pin, OUTPUT);
   digitalWrite(Sensor_PowerEnable_Pin, Sensor_PowerEnable_StateOn==HIGH ? LOW : HIGH);
 #endif
+#endif
+#ifdef WITH_SPA06
+  pinMode(SPA06_PowerEnable_Pin, OUTPUT);
+  digitalWrite(SPA06_PowerEnable_Pin, SPA06_PowerEnable_StateOn==HIGH ? LOW : HIGH);
+#endif
   while(digitalRead(Button_Pin)==HIGH) vTaskDelay(pdMS_TO_TICKS(10));
-  systemOff(Button_Pin, HIGH);                 // T1000-E button is active high
+  systemOff(Button_Pin, HIGH);                 // T1000-E and MeshTracker X1 buttons are active high
 #else
 #if Button_Pin >= 0
   pinMode(Button_Pin, INPUT);                    // do not use the front button as a wake source

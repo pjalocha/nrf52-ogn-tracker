@@ -13,16 +13,19 @@ const uint8_t Radio_SysID_RID  = 3;
 const uint8_t Radio_SysID_FNT  = 4;  // LoRa modulation
 const uint8_t Radio_SysID_LDR  = 5;  // PilotAware or ADS-L over LDR
 const uint8_t Radio_SysID_HDR  = 6;  // ADS-L HDR
+const uint8_t Radio_SysID_MDS  = 7;  // Mode-S/ADS-B
 
 // multi-system reception modes
 const uint8_t Radio_SysID_FLR_ADSL  = 8; // FLARM with ADS-L
 const uint8_t Radio_SysID_OGN_ADSL  = 9; // OGN with ADS-L
 
-class __attribute__((packed, aligned(4))) FSK_RxPacket // Radio packet received by the RF chip
+template <const uint16_t MaxSize=255>
+ class __attribute__((packed, aligned(4))) Radio_RxPacket // Radio packet received by the RF chip
 { public:
-   static const uint8_t MaxBytes=255; // [bytes] max. number of bytes in the packet
-   uint32_t Time;                     // [sec] UTC time slot
-    int16_t msTime;                   // [ms] reception time since the PPS[Time]
+   static_assert(MaxSize>0 && MaxSize<=255, "Radio_RxPacket MaxSize must fit in Bytes");
+   static const uint8_t MaxBytes=MaxSize;  // [bytes] max. number of bytes in the packet
+   uint32_t Time;                           // [sec] UTC time slot
+    int16_t msTime;                         // [ms] reception time since the PPS[Time]
    union
    { uint16_t Flags;
      struct
@@ -42,7 +45,7 @@ class __attribute__((packed, aligned(4))) FSK_RxPacket // Radio packet received 
   public:
 
    static const char *SysName(uint8_t SysID)
-   { static const char *Name[16] = { "FLR", "OGN", "ADL", "RID", "FNT", "LDR", "HDR", "---",
+   { static const char *Name[16] = { "FLR", "OGN", "ADL", "RID", "FNT", "LDR", "HDR", "MDS",
                                      "F+A", "O+A", "---", "---", "---", "---", "---", "---" } ;
      if(SysID<16) return Name[SysID];
      return 0; }
@@ -206,4 +209,7 @@ class __attribute__((packed, aligned(4))) FSK_RxPacket // Radio packet received 
     return Check; }
 
 } ;
+
+using FSK_RxPacket   = Radio_RxPacket<255>;
+using ModeS_RxPacket = Radio_RxPacket<14>; // 112-bit long frame, excluding the preamble
 

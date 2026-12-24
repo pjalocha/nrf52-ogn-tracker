@@ -21,6 +21,8 @@
 #include "mesht.h"
 #endif
 
+class TimeSync;
+
 /* moved to rx-pkt.h
 const uint8_t Radio_SysID_FLR  = 0;  //
 const uint8_t Radio_SysID_OGN  = 1;
@@ -45,6 +47,12 @@ extern FIFO<PAW_Packet,               4> PAW_TxFIFO;
 #endif
 
 extern FIFO<FSK_RxPacket,             8> FSK_RxFIFO;
+
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+extern FIFO<ModeS_RxPacket,          64> ModeS_RxFIFO;
+extern uint32_t Radio_ModeSDropCount;
+int Radio_ModeSSlot(uint32_t msTimeLen, TimeSync &TimeRef);
+#endif
 
 #ifdef WITH_FANET
 extern FIFO<FANET_Packet,             4> FNT_TxFIFO;

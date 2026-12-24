@@ -9,7 +9,7 @@ extern uint32_t BatteryVoltage;       // [1/256 mV] averaged
 extern  int32_t BatteryVoltageRate;   // [1/256 mV] averaged
 
 extern uint8_t               LookOut_AlarmLevel;    // 0:no LookOut alarm
-extern const LookOut_Target *LookOut_AlarmTgt;      // the most alarming target (when AlarmLevel>0)
+extern const LookOut_Target *LookOut_AlarmTgt;      // the most alarming target (when LookOut_AlarmLevel>0)
 
 extern uint32_t RxProc_Count[8];      // counters for correctly received packets
 

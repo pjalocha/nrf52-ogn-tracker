@@ -19,6 +19,10 @@
 #endif
 
 #include "ogn.h"
+#ifdef WITH_SPA06
+#include <math.h>
+#include "SPL07-003.h"
+#endif
 
 #include "lowpass2.h"
 
@@ -28,6 +32,47 @@
 static char Line[256];
 static void CONS_HexDump(char Byte) { Format_Hex(CONS_UART_Write, (uint8_t)Byte); }
 // #endif
+
+#ifdef WITH_SPA06
+static SPL07_003 SPA06;
+static bool      SPA06_Ready=false;  // initialized (or not)
+static uint8_t   SPA06_State=0;      // 0 idle, 1 waiting for temperature, 2 waiting for pressure
+static uint8_t   SPA06_PosIdx=0;
+
+static void GPS_SPA06_Init(void)
+{ if(!SPA06.begin(SPL07_ADDR_DEF, &Wire)) return;
+  // Clear the library's initial continuous-mode sample and ready flags.
+  SPA06.readPressure();
+  SPA06.readTemperature();
+  SPA06.setMode((SPL07_Modes)0); // standby after library's initial probe
+  SPA06.setPressureConfig(SPL07_4HZ, SPL07_8SAMPLES);
+  SPA06.setTemperatureConfig(SPL07_4HZ, SPL07_1SAMPLE);
+  SPA06_Ready=true; }
+
+static void GPS_SPA06_Start(void)
+{ if(!SPA06_Ready) return;
+  SPA06_PosIdx=GPS_PosIdx;
+  SPA06_State=1;
+  SPA06.setMode((SPL07_Modes)2); } // one temperature conversion
+
+static void GPS_SPA06_Poll(void)
+{ if(!SPA06_Ready || !SPA06_State) return;
+  if(SPA06_State==1)
+  { if(!SPA06.temperatureAvailable()) return;
+    SPA06.setMode((SPL07_Modes)1); // one pressure conversion
+    SPA06_State=2;
+    return; }
+  if(!SPA06.pressureAvailable()) return;
+  double Pressure    = SPA06.readPressure();
+  double Temperature = SPA06.readTemperature();
+  if(SPA06_PosIdx==GPS_PosIdx && !GPS_Pos[SPA06_PosIdx].isReady && Pressure>0)
+  { GPS_Position *Pos=GPS_Pos+SPA06_PosIdx;
+    Pos->Pressure=(uint32_t)lround(Pressure*4.0);       // [0.25 Pa]
+    Pos->Temperature=(int16_t)lround(Temperature*10.0); // [0.1 degC]
+    Pos->StdAltitude=(int32_t)lround(BaroAlt((float)Pressure)*10.0f); // [0.1 m]
+    Pos->hasBaro=1; }
+  SPA06_State=0; }
+#endif
 
 // ----------------------------------------------------------------------------
 
@@ -544,6 +589,9 @@ static void GPS_BurstStart(int CharDelay=0)  // when GPS starts sending the data
 #ifdef WITH_GPS_CONFIG
   GPS_ConfigCheck();
 #endif
+#ifdef WITH_SPA06
+  GPS_SPA06_Start();
+#endif
 }
 
 static void GPS_Random_Update(uint8_t Bit)
@@ -777,6 +825,9 @@ static void GPS_NMEA(bool Correct=1)                                        // w
 { if(!Correct)
   { // NMEA.Data[NMEA.Len]=0; Serial.printf("Bad NMEA: %\s\n", (const char *)NMEA.Data);
     GPS_Pos[GPS_PosIdx].NMEAerrors++; return; }                // count incorrect NMEA frames
+#ifdef WITH_SPA06
+  GPS_SPA06_Poll();
+#endif
   // Serial.printf("GPS:");
   // for(int Idx=0; Idx<12; Idx++)
   //   Serial.printf("%c", NMEA.Data[Idx]);
@@ -1235,6 +1286,9 @@ void vTaskGPS(void* pvParameters)
   for(uint8_t Idx=0; Idx<4; Idx++)
     GPS_Pos[Idx].Clear();
   GPS_PosIdx=0;
+#ifdef WITH_SPA06
+  GPS_SPA06_Init();
+#endif
 
   TickType_t RefTick = xTaskGetTickCount();
   for( ; ; )                                                              // main task loop: every milisecond (RTOS time tick)

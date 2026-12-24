@@ -55,6 +55,8 @@ uint32_t getUniqueAddress(void);
 
 #if defined(WITH_WIO_XIAO)
 #include "wio-xiao-pins.h"
+#elif defined(WITH_MESH_TRACKER_X1)
+#include "mesh-tracker-x1-pins.h"
 #elif defined(WITH_T1000E)
 #include "t1000e-pins.h"
 #elif defined(WITH_WIO_TRACKER)
