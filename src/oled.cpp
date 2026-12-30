@@ -64,13 +64,19 @@ static const uint8_t OLED_Page_AfterStats  = OLED_Page_BaseCount+1;
 #else
 static const uint8_t OLED_Page_AfterStats  = OLED_Page_BaseCount;
 #endif
-#ifdef WITH_LORAWAN
-static const uint8_t OLED_Page_LoRaWAN      = OLED_Page_AfterStats;
-static const uint8_t OLED_Page_Return       = OLED_Page_AfterStats+1;
-static const uint8_t OLED_Pages             = OLED_Page_AfterStats+2;
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+static const uint8_t OLED_Page_BLE         = OLED_Page_AfterStats;
+static const uint8_t OLED_Page_AfterBLE    = OLED_Page_AfterStats+1;
 #else
-static const uint8_t OLED_Page_Return       = OLED_Page_AfterStats;
-static const uint8_t OLED_Pages             = OLED_Page_AfterStats+1;
+static const uint8_t OLED_Page_AfterBLE    = OLED_Page_AfterStats;
+#endif
+#ifdef WITH_LORAWAN
+static const uint8_t OLED_Page_LoRaWAN      = OLED_Page_AfterBLE;
+static const uint8_t OLED_Page_Return       = OLED_Page_AfterBLE+1;
+static const uint8_t OLED_Pages             = OLED_Page_AfterBLE+2;
+#else
+static const uint8_t OLED_Page_Return       = OLED_Page_AfterBLE;
+static const uint8_t OLED_Pages             = OLED_Page_AfterBLE+1;
 #endif
 static uint8_t OLED_Page                   = 0;
 static bool OLED_PageChange                = false;
@@ -280,6 +286,9 @@ static void OLED_SetPowerSave(bool PowerSave);
 #endif
 static void OLED_PreviousPage(void);
 static void OLED_NextPage(void);
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+static void OLED_DrawBLEStatus(u8g2_t *Display);
+#endif
 #ifdef WITH_LOOKOUT
 static bool OLED_AlarmCondition(const LookOut_Target *Tgt, uint8_t Level);
 static bool OLED_UpdateAlarmPage(uint32_t Now);
@@ -1100,6 +1109,9 @@ static bool OLED_PageAvailable(uint8_t Page)
 #ifdef WITH_LORAWAN
     case OLED_Page_LoRaWAN:
 #endif
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+    case OLED_Page_BLE:
+#endif
     case OLED_Page_Return:
       return true;
     case OLED_Page_Baro:
@@ -1189,6 +1201,9 @@ static int OLED_DrawPage(const GPS_Position *GPS)
 #ifdef WITH_LORAWAN
     case OLED_Page_LoRaWAN:   OLED_DrawLoRaWAN   (OLED.getU8g2(), GPS); break;
 #endif
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+    case OLED_Page_BLE:       OLED_DrawBLEStatus (OLED.getU8g2()); break;
+#endif
     case OLED_Page_Return:    OLED_DrawReturn    (OLED.getU8g2(), GPS); break;
     default: return 0; }
   OLED_DrawStatusBar(OLED.getU8g2(), GPS);
@@ -1207,6 +1222,39 @@ static void OLED_Init(void)
   if(xSemaphoreTake(I2C_Mutex, 50))
   { OLED.sendBuffer();
     xSemaphoreGive(I2C_Mutex); } }
+
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+static void OLED_DrawBLEStatus(u8g2_t *Display)
+{ BLE_StatusInfo Status;
+  BLE_GetStatus(Status);
+  u8g2_SetFont(Display, u8g2_font_7x13_tf);
+  u8g2_DrawStr(Display, 0, 23, "Bluetooth");
+  u8g2_SetFont(Display, u8g2_font_6x12_tr);
+  if(!Status.Connected)
+  { u8g2_DrawStr(Display, 0, 40, "Disconnected");
+    u8g2_DrawStr(Display, 0, 54, "Waiting for client");
+    return; }
+
+  uint32_t Seconds=Status.ConnectedMS/1000;
+  sprintf(Line, "Connected %02lu:%02lu:%02lu",
+          (unsigned long)(Seconds/3600),
+          (unsigned long)((Seconds/60)%60),
+          (unsigned long)(Seconds%60));
+  u8g2_DrawStr(Display, 0, 33, Line);
+  sprintf(Line, "%02X:%02X:%02X:%02X:%02X:%02X",
+          (unsigned)Status.PeerAddr[5], (unsigned)Status.PeerAddr[4], (unsigned)Status.PeerAddr[3],
+          (unsigned)Status.PeerAddr[2], (unsigned)Status.PeerAddr[1], (unsigned)Status.PeerAddr[0]);
+  u8g2_DrawStr(Display, 0, 44, Line);
+  if(Status.RSSIAvailable)
+    sprintf(Line, "MTU %u RSSI %ddBm", (unsigned)Status.MTU, Status.RSSI);
+  else
+    sprintf(Line, "MTU %u RSSI n/a", (unsigned)Status.MTU);
+  u8g2_DrawStr(Display, 0, 55, Line);
+  uint32_t RxBps=Status.RxBps>99999 ? 99999 : Status.RxBps;
+  uint32_t TxBps=Status.TxBps>99999 ? 99999 : Status.TxBps;
+  sprintf(Line, "RX%5lu TX%5lu B/s", (unsigned long)RxBps, (unsigned long)TxBps);
+  u8g2_DrawStr(Display, 0, 64, Line); }
+#endif
 
 static void OLED_HandleButton(void)
 {
@@ -1370,6 +1418,14 @@ void OLED_Task(void *Parms)
     uint32_t PageNow=millis();
     if(OLED_Page==OLED_Page_Target && (int32_t)(PageNow-OLED_TargetPageUpdate)>=0)
     { OLED_TargetPageUpdate=PageNow+1000;
+      OLED_PageChange=true; }
+#elif defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+    uint32_t PageNow=millis();
+#endif
+#if defined(WITH_WIO_TRACKER) && defined(WITH_BLE_SPP)
+    static uint32_t OLED_BLEPageUpdate=0;
+    if(OLED_Page==OLED_Page_BLE && (int32_t)(PageNow-OLED_BLEPageUpdate)>=0)
+    { OLED_BLEPageUpdate=PageNow+1000;
       OLED_PageChange=true; }
 #endif
 

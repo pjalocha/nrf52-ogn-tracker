@@ -188,12 +188,12 @@ template <class OGNx_Packet=OGN1_Packet>
      struct
      { // bool Saved   :1;   // has been already saved in internal storage
        // bool Ready   :1;   // is ready for transmission
-       // bool Sent    :1;   // has already been transmitted out
        bool Alloc    :1;   // allocated in a queue or list
        bool Correct  :1;   // correctly received or corrected by FEC
        uint8_t Warn  :2;   // LookOut warning level
        uint8_t RxErr :4;   // number of bit errors corrected upon reception
        uint8_t RxProt:4;   // received protocol
+       bool Relayed  :1;   // has already been relayed
      } __attribute__((packed)) ;
    } ;
 

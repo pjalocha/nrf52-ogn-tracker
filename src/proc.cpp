@@ -40,6 +40,10 @@ static GDL90_REPORT    GDL_REPORT;
 #include "mesht-proto.h"
 #endif
 
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+#include "adsb.h"
+#endif
+
 uint8_t               LookOut_AlarmLevel = 0;       // current alarm level, from Lookout, 0=no alarm
 const LookOut_Target *LookOut_AlarmTgt = 0;         // the most alarming target
 
@@ -167,8 +171,42 @@ static int FlashLog(OGN_TxPacket<OGN_Packet> *Packet, uint32_t Time)
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
-Relay_PrioQueue<OGN_RxPacket<OGN_Packet>, RelayQueueSize> OGN_RelayQueue;       // received OGN packets and candidates to be relayed
-Relay_PrioQueue<ADSL_RxPacket, RelayQueueSize>           ADSL_RelayQueue;       // received ADSL packets and candidates to be relayed
+#ifdef WITH_BLE_SPP
+static const char *RxProtName[8] = { "OGNFLR", "OGNTRK", "OGADSL", "OGADSL", "OGADSL", "OGNFNT" , "OGPAW", "OGADSB" } ;
+
+static void BLE_SendRxPacket(OGN_RxPacket<OGN_Packet> *RxPacket, uint32_t RxTime)
+{ if(BLE_AppType!=1) return;
+  const char *RxProt="APRS";
+  if(RxPacket->RxProt<8) RxProt=RxProtName[RxPacket->RxProt];
+  memcpy(Line, "$POGNF,", 7);
+  int Len=RxPacket->WriteAPRS(Line+7, RxTime, RxProt);
+  if(Len<=0) return;
+  Len+=7;
+  // Serial.printf("%s\n", Line);  // for debug only
+  Len+=NMEA_AppendCheckCRNL(Line, Len);
+  if(!xSemaphoreTake(BLE_Mutex, 25)) return;
+  if(BLE_UART_Free()>Len) Format_String(BLE_UART_Write, Line, 0, Len);
+  xSemaphoreGive(BLE_Mutex); }
+
+static void BLE_SendRxPacket(ADSL_RxPacket *RxPacket, uint32_t RxTime)
+{ if(BLE_AppType!=1) return;
+  const char *RxProt="APRS";
+  if(RxPacket->RxProt<8) RxProt=RxProtName[RxPacket->RxProt];
+  memcpy(Line, "$POGNF,", 7);
+  int Len=RxPacket->WriteAPRS(Line+7, RxTime, GPS_GeoidSepar/10, RxProt);
+  if(Len<=0) return;
+  Len+=7;
+  // Serial.printf("%s\n", Line);  // for debug only
+  Len+=NMEA_AppendCheckCRNL(Line, Len);
+  if(!xSemaphoreTake(BLE_Mutex, 25)) return;
+  if(BLE_UART_Free()>Len) Format_String(BLE_UART_Write, Line, 0, Len);
+  xSemaphoreGive(BLE_Mutex); }
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+Relay_PrioQueue<OGN_RxPacket<OGN_Packet>, RelayQueueSize> OGN_RelayQueue;    // received OGN packets and candidates to be relayed
+Relay_PrioQueue<ADSL_RxPacket,            RelayQueueSize> ADSL_RelayQueue;   // received ADSL packets and candidates to be relayed
 
 #ifdef DEBUG_PRINT
 static void PrintRelayQueue(uint8_t Idx)                    // for debug
@@ -662,13 +700,20 @@ static void ProcessRxOGN(OGN_RxPacket<OGN_Packet> *RxPacket, uint8_t RxPacketIdx
 #ifdef WITH_LOG
      if((Signif && Flight.inFlight()) || Warn) FlashLog(RxPacket, RxTime);                                          // log only significant packets
 #endif
+#ifdef WITH_BLE_SPP
+     if(Signif || Warn) BLE_SendRxPacket(RxPacket, RxTime);
+#endif
 #ifdef WITH_SDLOG
      if(Signif || Warn) IGClog_OGN_FIFO.Write(*RxPacket);
 #endif
 #ifdef WITH_PFLAA
     { uint8_t Len=0;
+      bool Strict=1;
+#ifdef WITH_BLE_SPP
+      Strict=BLE_AppType!=1;
+#endif
 #ifdef WITH_LOOKOUT
-      if(Tgt) { Len=Tgt->WritePFLAA(Line); }
+      if(Tgt) { Len=Tgt->WritePFLAA(Line, Strict); }
       else
 #endif
       { Len=RxPacket->WritePFLAA(Line, Warn, LatDist, LonDist, RxPacket->Packet.DecodeAltitude()-GPS_Altitude/10); }
@@ -798,6 +843,9 @@ static void ProcessRxADSL(ADSL_RxPacket *RxPacket, uint8_t RxPacketIdx, uint32_t
 
     bool Signif = Warn || PrevRxPacket==0;
     if(!Signif) Signif=ADSL_isSignif(&(RxPacket->Packet), &(PrevRxPacket->Packet));  // compare against previous packet of same ID fr>
+#ifdef WITH_BLE_SPP
+    if(Signif || Warn) BLE_SendRxPacket(RxPacket, RxTime);
+#endif
 #ifdef WITH_LOG
     if((Signif && Flight.inFlight()) || Warn) FlashLog(RxPacket, RxTime);                                      // log only significant packets
 #endif
@@ -806,8 +854,12 @@ static void ProcessRxADSL(ADSL_RxPacket *RxPacket, uint8_t RxPacketIdx, uint32_t
 #endif
 #ifdef WITH_PFLAA
     { uint8_t Len=0;
+      bool Strict=1;
+#ifdef WITH_BLE_SPP
+      Strict=BLE_AppType!=1;
+#endif
 #ifdef WITH_LOOKOUT
-      if(Tgt) { Len=Tgt->WritePFLAA(Line); }
+      if(Tgt) { Len=Tgt->WritePFLAA(Line, Strict); }
       else
 #endif
       { Len=RxPacket->Packet.WritePFLAA(Line, Warn, LatDist, LonDist, RxPacket->Packet.getAlt()-(GPS_Altitude+GPS_GeoidSepar)/10); }
@@ -1066,6 +1118,37 @@ static void DecodeRxPacket(FANET_RxPacket *RxPkt)
 
 // -------------------------------------------------------------------------------------------------------------------
 
+#ifdef WITH_ADSB
+ModeS_ErrorCorrector ModeS_AcftList;   // error corrector and aircraft list for Mode-S
+#endif
+
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+
+static void DecodeRxModeS(ModeS_RxPacket *RxPkt)
+{ uint8_t DF=RxPkt->Data[0]>>3;
+  bool isLong = RxPkt->Bytes==14;
+  uint8_t ErrCnt1 = Count1s(RxPkt->Err  , 7);
+  uint8_t ErrCnt2 = Count1s(RxPkt->Err+7, 7);
+  if(isLong) { if(ErrCnt1+ErrCnt2>5) return; }
+       else  { if(ErrCnt1>3) return; }
+  uint8_t CorrBits=0xFF;
+  uint32_t AcftAddr=0;
+  if(isLong) CorrBits=ModeS_AcftList.ProcessLongPkt (AcftAddr, RxPkt->Data, RxPkt->Err, -0.5f*RxPkt->RSSI, millis());
+       else  CorrBits=ModeS_AcftList.ProcessShortPkt(AcftAddr, RxPkt->Data, RxPkt->Err, -0.5f*RxPkt->RSSI, millis());
+  if(CorrBits!=0xFF) RxProc_Count[Radio_SysID_MDS]++;
+  uint32_t CRC = ADSB_Packet::checkPI(RxPkt->Data, isLong?14:7);
+#ifdef DEBUG_PRINT  // print corrected Mode-S messages received
+  if(xSemaphoreTake(CONS_Mutex, 25))
+  { Serial.printf("DF%02d[%2d]: %+6.1fdBm/%4.1fdB %d:%d ",
+      DF, RxPkt->Bytes, -0.5f*RxPkt->RSSI, 0.25f*RxPkt->SNR, ErrCnt1, ErrCnt2);
+    for(uint8_t Idx=0; Idx<RxPkt->Bytes; Idx++)
+      Serial.printf("%02X", RxPkt->Data[Idx]);
+    Serial.printf(" %06X %02X\n", CRC, CorrBits);
+    xSemaphoreGive(CONS_Mutex); }
+#endif
+}
+#endif
+
 // -------------------------------------------------------------------------------------------------------------------
 
 #ifdef __cplusplus
@@ -1093,9 +1176,21 @@ void vTaskPROC(void* pvParameters)
     vTaskDelay(1);
     if(USBMemory_IsActive()) vTaskSuspend(NULL);
 
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    if(xSemaphoreTake(ModeS_AcftList_Mutex, 10))
+    { for( ; ; )
+      { ModeS_RxPacket *RxPkt = ModeS_RxFIFO.getRead();
+        if(RxPkt==0) break;                                                // if no more received packets the give up
+        DecodeRxModeS(RxPkt);                                                // decode and process the received packet
+        ModeS_RxFIFO.Read(); }                                               // remove this packet from the queue
+      ModeS_AcftList.Clean(millis());
+      Radio_ModeSPeakRSSI = ModeS_AcftList.MaxRSSI;
+    xSemaphoreGive(ModeS_AcftList_Mutex); }
+#endif
+
     for( ; ; )
     { FSK_RxPacket *RxPkt = FSK_RxFIFO.getRead();                        // check for new received packets
-      if(RxPkt==0) break;                                                // if there is a new received packet
+      if(RxPkt==0) break;                                                // if no more received packets then give up
 #ifdef DEBUG_PRINT
       if(xSemaphoreTake(CONS_Mutex, 25))
       { Format_UnsDec(CONS_UART_Write, TimeSync_Time()%60, 2);
@@ -1325,15 +1420,16 @@ void vTaskPROC(void* pvParameters)
 #ifdef WITH_PFLAA
 #ifdef WITH_BLE_SPP
       if(xSemaphoreTake(BLE_Mutex, 25))
-      { Look.WritePFLA(BLE_UART_Write, BLE_UART_Free());
+      { bool Strict = BLE_AppType!=1;                                  // we are strict but for OGN-Tracker app
+        Look.WritePFLA(BLE_UART_Write, Strict, BLE_UART_Free());
         xSemaphoreGive(BLE_Mutex); }
 #endif
 #ifdef CONS_OUTPUT
       if(Parameters.Verbose>0)
       { if(CONS_UART_isConnected() && xSemaphoreTake(CONS_Mutex, 25))
-        { Look.WritePFLA(CONS_UART_Write, CONS_UART_Free());           // produce PFLAU and PFLAA for all tracked targets
+        { Look.WritePFLA(CONS_UART_Write, 0, CONS_UART_Free());           // produce PFLAU and PFLAA for all tracked targets
           xSemaphoreGive(CONS_Mutex); }
-        Look.WritePFLA(SysLog_Line, 0, 25, 1);                         // write all PFLA'a to the console/sys-log
+        Look.WritePFLA(SysLog_Line, 0, 0, 25, 1);                         // write all PFLA'a to the console/sys-log
       }
 #endif
 #else // WITH_PFLAA

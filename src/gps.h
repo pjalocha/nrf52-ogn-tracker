@@ -19,6 +19,7 @@ const  uint8_t GPS_PosPipeSize         =  4; // number of GPS positions held in 
 extern uint8_t      GPS_PosIdx;                   // Pipe index, increments with every GPS position received
 extern GPS_Position GPS_Pos[GPS_PosPipeSize];    // GPS position pipe
 
+extern          uint32_t GPS_TimeUTC;       // [sec] UTC time from the GPS
 extern          GPS_Time GPS_DateTime;      // Time and date from the GPS
 extern           int32_t GPS_Altitude;      // [0.1m] altitude (height above Geoid)
 extern           int32_t GPS_Latitude;      // [0.0001/60 deg]

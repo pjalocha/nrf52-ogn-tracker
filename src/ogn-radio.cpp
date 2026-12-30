@@ -50,6 +50,8 @@ static char Line[640];
 #if defined(WITH_ADSB) && defined(WITH_LR2021)
  FIFO<ModeS_RxPacket,           64> ModeS_RxFIFO;            // 63 usable slots for raw Mode-S frames
  uint32_t Radio_ModeSDropCount = 0;                          // Mode-S frames dropped when its queue is full
+ float Radio_ModeSBkgRSSI = -90.0f;                          // [dBm] 1090 MHz background RSSI estimate
+ float Radio_ModeSPeakRSSI = -60.0f;                         // [dBm] 1090 MHZ peak RSSI recorded for Mode-S
 #endif
 
  QueueHandle_t Radio_SlotMsg;   // to tell the Radio_Task about the new time-slot
@@ -1182,13 +1184,17 @@ static int Radio_ConfigModeS(void)
 
   // Cache the OOK-specific preamble detector and RF path as one configuration.
   if(!Radio_Cache_ModeS)
-  { State=Radio.setRxPath(RADIOLIB_LR2021_RX_PATH_LF, 7); // LF path covers 1090 MHz; max gain
+  { State=Radio.setRxPath(RADIOLIB_LR2021_RX_PATH_LF, 4); // LF path covers 1090 MHz; max gain
     if(State) return State;
     const uint8_t NoSyncWord=0;
     State=Radio.setOokSyncword(&NoSyncWord, 0, false);
     if(State) return State;
-    State=Radio.ookDetector(0x0285, 16, 0, false, false, 0);
+    State=Radio.ookDetector(0x0285, 16, 0, false, false, 0); // 0x0285 = (LSB first) 1.1....1.1...... Mode-S preamble
     if(State) return State;
+    float Thresh=Radio_ModeSPeakRSSI-30;                          // set threshold 30dB below the strongest signal
+    if(Thresh<Radio_ModeSBkgRSSI+6) Thresh=Radio_ModeSBkgRSSI+6;  // but not lower than 6dB above background noise
+    // Serial.printf("Mode-S Bkg:%3.1f Peak:%3.1f Thresh:%3.1f [dBm]\n", Radio_ModeSBkgRSSI, Radio_ModeSPeakRSSI, Thresh);
+    Radio.setOokDetectionThreshold(round(Thresh));   // -80 is -80dBm or -90dBm, not clear
     Radio_Cache_ModeS=true; }
   Radio_msDeadTime+=millis()-msStart;
 #ifdef RADIO_SWITCH_DEBUG
@@ -1197,12 +1203,13 @@ static int Radio_ConfigModeS(void)
   return RADIOLIB_ERR_NONE; }
 
 static int Radio_ReceiveModeS(TimeSync &TimeRef)
-{ if(!Radio_IRQ()) return 0;
+{ if(!Radio_IRQ()) return 0;                                           // if no IRQ then no packet received: give up
 
   size_t RawLen=Radio.getPacketLength();
   float RSSI=-127.5f;
   uint16_t PacketLen=0;
-  (void)Radio.getOokPacketStatus(&PacketLen, &RSSI, 0, 0, 0, 0);
+  // (void)Radio.getOokPacketStatus(&PacketLen, &RSSI, 0, 0, 0, 0);
+  (void)Radio.getOokPacketStatus(&PacketLen, 0, &RSSI, 0, 0, 0);    // get the RSSI corresponding to the pulses, not the average
 
   uint8_t RawBytes=(RawLen>28) ? 28 : (uint8_t)RawLen;
   memset(Radio_RawRxBuffer, 0, 28);
@@ -1210,35 +1217,44 @@ static int Radio_ReceiveModeS(TimeSync &TimeRef)
   if(State) return 0;
 
   uint32_t msTime=millis();
-  if(ModeS_RxFIFO.isFull())
-  { Radio_ModeSDropCount++; }
-  else
-  { ModeS_RxPacket *RxPkt=ModeS_RxFIFO.getWrite();
-    RxPkt->Time=TimeRef.UTC;
-    RxPkt->msTime=(int32_t)(msTime-TimeRef.sysTime);
-    if(RxPkt->msTime<0) { RxPkt->msTime+=1000; RxPkt->Time--; }
-    RxPkt->Flags=0;
-    RxPkt->Channel=0; // fixed 1090 MHz receive channel
-    RxPkt->SysID=Radio_SysID_MDS;
-    RxPkt->Manchester=0; // Mode-S is PPM; Data/Err hold software-decoded half-chip pairs
-    RxPkt->GoodCRC=0;    // parity is deliberately unchecked here
-    RxPkt->RSSI=(uint8_t)lroundf(-2.0f*RSSI);
-    RxPkt->SNR=0;
-    RxPkt->FreqErr=0;
-    RxPkt->Bytes=(RawBytes+1)/2;
-    if(RxPkt->Bytes>14) RxPkt->Bytes=14;
-    memset(RxPkt->Data, 0, sizeof(RxPkt->Data));
-    memset(RxPkt->Err, 0, sizeof(RxPkt->Err));
-    uint8_t RawIdx=0;
-    for(uint8_t Idx=0; Idx<RxPkt->Bytes; Idx++)
-    { uint8_t ByteH=ManchesterDecode[Radio_RawRxBuffer[RawIdx++]];
-      uint8_t ErrH=ByteH>>4; ByteH&=0x0F;
-      uint8_t ByteL=ManchesterDecode[Radio_RawRxBuffer[RawIdx++]];
-      uint8_t ErrL=ByteL>>4; ByteL&=0x0F;
-      RxPkt->Data[Idx]=(ByteH<<4)|ByteL;
-      RxPkt->Err[Idx]=(ErrH<<4)|ErrL; }
-    ModeS_RxFIFO.Write(); }
-
+  // if(ModeS_RxFIFO.isFull())
+  // { Radio_ModeSDropCount++; }
+  // else
+  ModeS_RxPacket *RxPkt=ModeS_RxFIFO.getWrite();
+  RxPkt->Time=TimeRef.UTC;
+  RxPkt->msTime=(int32_t)(msTime-TimeRef.sysTime);
+  if(RxPkt->msTime<0) { RxPkt->msTime+=1000; RxPkt->Time--; }
+  RxPkt->Flags=0;
+  RxPkt->Channel=0; // fixed 1090 MHz receive channel
+  RxPkt->SysID=Radio_SysID_MDS;
+  RxPkt->Manchester=0; // Mode-S is PPM; Data/Err hold software-decoded half-chip pairs
+  RxPkt->GoodCRC=0;    // parity is deliberately unchecked here
+  RxPkt->RSSI=(uint8_t)roundf(-2.0f*RSSI);
+  int SNR = roundf((RSSI-Radio_ModeSBkgRSSI)*4); // [dB]
+  if(SNR<0) SNR=0; else if(SNR>255) SNR=255;
+  RxPkt->SNR = SNR;
+  RxPkt->FreqErr=0;
+  RxPkt->Bytes=(RawBytes+1)/2;
+  if(RxPkt->Bytes>14) RxPkt->Bytes=14;
+  memset(RxPkt->Data, 0, sizeof(RxPkt->Data));  // clear Manchester decoded Data
+  memset(RxPkt->Err,  0, sizeof(RxPkt->Err));   // clear Manchester decode Err
+  uint8_t RawIdx=0;
+  uint8_t ErrCnt1=0;
+  uint8_t ErrCnt2=0;
+  for(uint8_t Idx=0; Idx<RxPkt->Bytes; Idx++)
+  { uint8_t ByteH=ManchesterDecode[Radio_RawRxBuffer[RawIdx++]];
+    uint8_t ErrH=ByteH>>4; ByteH&=0x0F;
+    uint8_t ByteL=ManchesterDecode[Radio_RawRxBuffer[RawIdx++]];
+    uint8_t ErrL=ByteL>>4; ByteL&=0x0F;
+    RxPkt->Data[Idx] = ~((ByteH<<4) | ByteL);
+    RxPkt->Err [Idx] =   (ErrH <<4) | ErrL;
+    uint8_t ErrCnt = Count1s(RxPkt->Err[Idx]);            // count Manchester errors
+    if(Idx<7) { ErrCnt1+=ErrCnt; if(ErrCnt1>4) break; }   // in the 1st half of the packet
+         else { ErrCnt2+=ErrCnt; if(ErrCnt2>4) break; }   // in the 2nd half of the packet
+  }
+  if(ErrCnt1>4) return 0;           // only consider packets with low enough number of Manchester errors
+  if(ErrCnt2>4) RxPkt->Bytes=7;     //
+  ModeS_RxFIFO.Write();
   Radio_RxCount[Radio_SysID_MDS]++;
   return 1; }
 
@@ -1257,7 +1273,11 @@ int Radio_ModeSSlot(uint32_t msTimeLen, TimeSync &TimeRef)
   while((uint32_t)(millis()-msStart)<msTimeLen)
   { PktCount+=Radio_ReceiveModeS(TimeRef);
     vTaskDelay(1); }
-  Radio_BkgRSSI+=Radio_BkgUpdate*(Radio_liveRSSI()-Radio_BkgRSSI);
+  // Take one instantaneous sample only when no packet IRQ is pending. The
+  // LR2021 live-RSSI read uses skipReceive=true and leaves the OOK receiver on.
+  if(!Radio_IRQ())
+  { float RSSI=Radio_liveRSSI();
+    if(RSSI<0.0f) Radio_ModeSBkgRSSI+=Radio_BkgUpdate*(RSSI-Radio_ModeSBkgRSSI); }
   Radio.standby();
   Radio_msLiveTime+=millis()-msStart;
   return PktCount; }
@@ -1829,6 +1849,35 @@ const int Slot1_Start =  450; // [ms]
 const int Slot2_Start =  825; // [ms]
 const int Slot2_End   = 1200; // [ms]
 
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+// Avoid a Mode-S replacement when LoRaWAN can transmit or enter RX before
+// Radio_LoRaWANService() runs at the end of this radio cycle.
+static bool Radio_ModeSSafe(uint32_t msUntilWANService, bool HasOgnPacket)
+{
+#ifdef WITH_LORAWAN
+  uint32_t Now=millis();
+  if(WAN_Retry) return false;
+
+  if((WANdev.State==1 || WANdev.State==3) && WAN_RxWindow)
+  { int32_t RespLeft=(int32_t)(WAN_RespTick-Now);
+    if(RespLeft<=(int32_t)(msUntilWANService+LoRaWAN_RxPrepareMs+20)) return false; }
+
+  bool CanWANtx=(WANdev.State==0) || (WANdev.State==2 && (HasOgnPacket || OGN_TxFIFO.Full()));
+  if(WANdev.Enable && Parameters.TxWAN && Radio_FreqPlan.Plan<=1 && CanWANtx)
+  { uint32_t TxAge=Now-WAN_LastTxTime;
+    uint32_t TxAgeLimit=200000;
+    if(Flight.inFlight()) TxAgeLimit=LookOut_AlarmLevel==0 ? 20000 : 50000;
+    // The LoRaWAN schedule adds a random delay of up to 20 seconds. Use its
+    // minimum age limit here so Mode-S cannot block an uplink that may be due.
+    if(TxAge+msUntilWANService>=TxAgeLimit) return false; }
+#else
+  (void)msUntilWANService;
+  (void)HasOgnPacket;
+#endif
+  return true;
+}
+#endif
+
 void Radio_Task(void *Parms)
 {
 
@@ -2079,6 +2128,10 @@ void Radio_Task(void *Parms)
     // uint32_t msTime = millis()-TimeRef.sysTime;                // [ms] time since PPS
     // if(msTime>=1000) msTime-=1000;                             // [ms] correct if there was no PPS update
     uint32_t msTime = TimeRef.getFracTime(millis());
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    const uint8_t ModeSPhase=TimeRef.UTC%3; // 0=HDR, 1=second MDR/LDR, 2=first MDR/LDR
+    bool ModeSReplacedHDR=false;
+#endif
     uint32_t msTimeLeft = 0;
     if(Slot1_Start>msTime) msTimeLeft=Slot1_Start-msTime;                      // [ms] time left for the uplink slot
     // Serial.printf("HDR slot: %u:%4d => %3dms before direct\n", TimeRef.UTC, msTime, msTimeLeft); ///
@@ -2108,6 +2161,19 @@ void Radio_Task(void *Parms)
     msTimeLeft = 0;
     if(Slot1_Start>msTime) msTimeLeft=Slot1_Start-msTime;         // [ms] time left for the M-Band slot
 
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    if(ModeSPhase==0 && msTimeLeft>25 &&
+       Radio_ModeSSafe(Slot2_End-msTime, OGN_TxFIFO.Full()>0))
+    { int ModeSPackets=Radio_ModeSSlot(msTimeLeft-15, TimeRef);
+      if(ModeSPackets>=0)
+      { PktCount+=ModeSPackets;
+        ModeSReplacedHDR=true; } }
+#endif
+
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    if(!ModeSReplacedHDR)
+    {
+#endif
 #ifdef WITH_FANET_SLOT
     uint32_t FreqFNT = Radio_FreqPlan.getFreqFANET();            // frequency to transmit FANET
     if(msTimeLeft>=50 && FreqFNT)
@@ -2172,6 +2238,9 @@ void Radio_Task(void *Parms)
     else
     { if(msTimeLeft>0) vTaskDelay(msTimeLeft); }  // we could do something more useful here ?
 #endif // WITH_FANET_SLOT
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    }
+#endif
 
     /// debug print
     // if(xSemaphoreTake(CONS_Mutex, 20))
@@ -2256,6 +2325,17 @@ void Radio_Task(void *Parms)
          if(SlotLen>800) SlotLen=800;
     else if(SlotLen<100) SlotLen=100;
     // Serial.printf("Slot #0: %u:%4d => %3dms\n", TimeRef.UTC, msTime, SlotLen); ///
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    bool ModeSReplacedFirst=false;
+    uint32_t ModeSAvailable=(msTime<Slot2_Start) ? Slot2_Start-msTime : 0;
+    if(ModeSPhase==2 && ModeSAvailable>25 &&
+       Radio_ModeSSafe(Slot2_End-msTime, OgnPacket1 || OgnPacket2))
+    { int ModeSPackets=Radio_ModeSSlot(ModeSAvailable-15, TimeRef);
+      if(ModeSPackets>=0)
+      { PktCount+=ModeSPackets;
+        ModeSReplacedFirst=true; } }
+    if(!ModeSReplacedFirst)
+#endif
     PktCount+=Radio_Slot(TxChan, TxPwr, SlotLen, TxPkt, TxProt, TxChan, RxProt, TimeRef);
 
     uint32_t SysTime = millis();                     // [ms] timer now
@@ -2291,6 +2371,18 @@ void Radio_Task(void *Parms)
          if(SlotLen<(WANnearRx ? 20 : 50)) SlotLen=WANnearRx ? 20 : 50;
     else if(SlotLen>400) SlotLen=400;
     // Serial.printf("Slot #1: %u:%4d => %3dms\n", TimeRef.UTC, msTime, SlotLen); ///
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    bool ModeSReplacedSecond=false;
+    uint32_t ModeSAvailableSecond=(msTime<Slot2_End) ? Slot2_End-msTime : 0;
+    if(ModeSAvailableSecond>SlotLen) ModeSAvailableSecond=SlotLen;
+    if(ModeSPhase==1 && !WANtx && !WANnearRx && ModeSAvailableSecond>25 &&
+       Radio_ModeSSafe(ModeSAvailableSecond, OgnPacket1 || OgnPacket2))
+    { int ModeSPackets=Radio_ModeSSlot(ModeSAvailableSecond-15, TimeRef);
+      if(ModeSPackets>=0)
+      { PktCount+=ModeSPackets;
+        ModeSReplacedSecond=true; } }
+    if(!ModeSReplacedSecond)
+#endif
     PktCount+=Radio_Slot(TxChan, TxPwr, SlotLen, TxPkt, TxProt, TxChan, RxProt, TimeRef);
 
 #ifdef WITH_SX1276
@@ -2319,11 +2411,10 @@ void Radio_Task(void *Parms)
        (unsigned long)Radio_RxCount[0], (unsigned long)Radio_RxCount[1], (unsigned long)Radio_RxCount[2], (unsigned long)Radio_RxCount[4], (unsigned long)Radio_RxCount[5], (unsigned long)Radio_RxCount[6], (unsigned long)Radio_RxCount[7],
        (unsigned long)Radio_RxCount[8], (unsigned long)Radio_RxCount[9],
        (unsigned long)RxProc_Count[0], (unsigned long)RxProc_Count[1], (unsigned long)RxProc_Count[2], (unsigned long)RxProc_Count[4], (unsigned long)RxProc_Count[5], (unsigned long)RxProc_Count[6], (unsigned long)RxProc_Count[7],
-       Radio_BkgRSSI, (unsigned long)Radio_msLiveTime, (unsigned long)Radio_msDeadTime, (unsigned long)PktCountSum, Radio_PktRate /*, 0.001*Radio_TxCredit, */
-       /* uxTaskGetStackHighWaterMark(NULL) */ );
-             // FNT_TxFIFO.isCorrupt()?'!':'_', FNT_RxFIFO.isCorrupt()?'!':'_',
-             // OGN_TxFIFO.isCorrupt()?'!':'_', ADSL_TxFIFO.isCorrupt()?'!':'_',
-             // FSK_RxFIFO.isCorrupt()?'!':'_', PAW_TxFIFO.isCorrupt()?'!':'_');
+       Radio_BkgRSSI, (unsigned long)Radio_msLiveTime, (unsigned long)Radio_msDeadTime, (unsigned long)PktCountSum, Radio_PktRate );
+#if defined(WITH_ADSB) && defined(WITH_LR2021)
+    LineLen+=sprintf(Line+LineLen, " Mode-S:%3.1f/%3.1fdBm", Radio_ModeSBkgRSSI, Radio_ModeSPeakRSSI);
+#endif
 #ifdef RADIO_SWITCH_DEBUG
     Serial.printf("Live:%u Dead:%u [ms] Packets:%u\n", Radio_msLiveTime, Radio_msDeadTime, PktCountSum);
 #endif

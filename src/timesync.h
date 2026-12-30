@@ -7,7 +7,7 @@
 
 class TimeSync
 { public:
-   static constexpr uint32_t ClockHz = 1000; // millis() time base, independent of the 1024 Hz RTOS tick
+   static constexpr int32_t ClockHz = 1000; // millis() time base, independent of the 1024 Hz RTOS tick
    uint32_t     UTC;       // [sec] UTC Unix time
    uint32_t sysTime;       // [ms]  system time which corresponds to the above UTC
 

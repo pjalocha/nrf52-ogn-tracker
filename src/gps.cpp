@@ -26,6 +26,10 @@
 
 #include "lowpass2.h"
 
+#ifdef WITH_BLE_SPP
+extern uint32_t BatteryVoltage; // [1/256 mV]
+#endif
+
 // #define DEBUG_PRINT
 
 // #ifdef DEBUG_PRINT
@@ -41,36 +45,37 @@ static uint8_t   SPA06_PosIdx=0;
 
 static void GPS_SPA06_Init(void)
 { if(!SPA06.begin(SPL07_ADDR_DEF, &Wire)) return;
-  // Clear the library's initial continuous-mode sample and ready flags.
-  SPA06.readPressure();
-  SPA06.readTemperature();
-  SPA06.setMode((SPL07_Modes)0); // standby after library's initial probe
-  SPA06.setPressureConfig(SPL07_4HZ, SPL07_8SAMPLES);
-  SPA06.setTemperatureConfig(SPL07_4HZ, SPL07_1SAMPLE);
-  SPA06_Ready=true; }
+  SPA06.readPressure();                                    // clear the pressure readout
+  SPA06.readTemperature();                                 // clear the temperature readout
+  SPA06.setMode((SPL07_Modes)0);                           // standby after library's initial probe
+  SPA06.setPressureConfig   (SPL07_4HZ, SPL07_8SAMPLES);   // 8x oversampling for pressure
+  SPA06.setTemperatureConfig(SPL07_4HZ, SPL07_1SAMPLE);    // 1x oversampling for temperature
+  SPA06_Ready=true; }                                      // mark as initialized
 
-static void GPS_SPA06_Start(void)
+static void GPS_SPA06_Start(void)                          // start the conversion
 { if(!SPA06_Ready) return;
   SPA06_PosIdx=GPS_PosIdx;
   SPA06_State=1;
-  SPA06.setMode((SPL07_Modes)2); } // one temperature conversion
+  SPA06.setMode((SPL07_Modes)2); }                         // trigger temperature conversion
 
-static void GPS_SPA06_Poll(void)
+static void GPS_SPA06_Poll(void)                           // check if conversion done and treat the results
 { if(!SPA06_Ready || !SPA06_State) return;
   if(SPA06_State==1)
-  { if(!SPA06.temperatureAvailable()) return;
-    SPA06.setMode((SPL07_Modes)1); // one pressure conversion
+  { if(!SPA06.temperatureAvailable()) return;              // if temperature not there yet: give up
+    SPA06.setMode((SPL07_Modes)1);                         // trigger pressure conversion
     SPA06_State=2;
     return; }
-  if(!SPA06.pressureAvailable()) return;
-  double Pressure    = SPA06.readPressure();
-  double Temperature = SPA06.readTemperature();
+  if(!SPA06.pressureAvailable()) return;                   // if pressure not there yet: give up
+  float Pressure    = SPA06.readPressure();                // read pressure
+  float Temperature = SPA06.readTemperature();             // read temperature
   if(SPA06_PosIdx==GPS_PosIdx && !GPS_Pos[SPA06_PosIdx].isReady && Pressure>0)
   { GPS_Position *Pos=GPS_Pos+SPA06_PosIdx;
-    Pos->Pressure=(uint32_t)lround(Pressure*4.0);       // [0.25 Pa]
-    Pos->Temperature=(int16_t)lround(Temperature*10.0); // [0.1 degC]
-    Pos->StdAltitude=(int32_t)lround(BaroAlt((float)Pressure)*10.0f); // [0.1 m]
+    Pos->Pressure    = roundf(Pressure*4);                 // [0.25 Pa]
+    Pos->Temperature = roundf(Temperature*10);             // [0.1 degC]
+    Pos->StdAltitude = roundf(BaroAlt(Pressure)*10);       // [0.1 m]
     Pos->hasBaro=1; }
+  // if(Pos->hasBaro)
+  // { int Len=WritePGRMZ(); }
   SPA06_State=0; }
 #endif
 
@@ -98,6 +103,7 @@ static   TickType_t PPS_Tick;              // [msec] System Tick when the PPS ar
 static   TickType_t Burst_Tick;            // [msec] System Tick when the data burst from GPS started
 static volatile bool GPS_PowerDownReady=false;
 
+         uint32_t   GPS_TimeUTC   = 0;     // [sec] UTC time from the GPS
          uint32_t   GPS_TimeSinceLock;     // [sec] time since the GPS has a lock
           int32_t   GPS_Altitude  = 0;     // [0.1m] last valid altitude
           int32_t   GPS_Latitude  = 0;     // [1/60000deg]
@@ -680,6 +686,7 @@ static void GPS_BurstComplete(void)                                   // when GP
       GPS_Longitude=GPS_Pos[GPS_PosIdx].Longitude;
       GPS_GeoidSepar=GPS_Pos[GPS_PosIdx].GeoidSeparation;
       GPS_LatCosine=GPS_Pos[GPS_PosIdx].LatitudeCosine;
+      GPS_TimeUTC = GPS_Pos[GPS_PosIdx].getUnixTime();
       // GPS_FreqPlan=GPS_Pos[GPS_PosIdx].getFreqPlan();
       if(GPS_TimeSinceLock==1)                                                 // if we just acquired the lock a moment ago
       { GPS_LockStart(); }
@@ -721,6 +728,15 @@ static void GPS_BurstComplete(void)                                   // when GP
   else                                                                        // posiiton not complete, no GPS lock
   { if(GPS_TimeSinceLock) { GPS_LockEnd(); GPS_TimeSinceLock=0; }
   }
+#ifdef WITH_BLE_SPP
+  GPS_Position *BLEPos=GPS_Pos+GPS_PosIdx;
+  if(xSemaphoreTake(BLE_Mutex, 20))
+  { uint8_t Len=BLEPos->WritePGRMZ(Line);
+    if(BLEPos->hasBaro && BLE_UART_Free()>=Len) Format_String(BLE_UART_Write, Line, 0, Len);
+    Len=BLEPos->WriteLK8EX1(Line, (BatteryVoltage+128)>>8);
+    if(BLE_UART_Free()>=Len) Format_String(BLE_UART_Write, Line, 0, Len);
+    xSemaphoreGive(BLE_Mutex); }
+#endif
   uint8_t NextPosIdx = (GPS_PosIdx+1)&PosPipeIdxMask;                         // next position to be recorded
   if( GPS_Pos[GPS_PosIdx].isTimeValid() && GPS_Pos[NextPosIdx].isTimeValid() )
   { int32_t Period = GPS_Pos[GPS_PosIdx].calcTimeDiff(GPS_Pos[NextPosIdx]);   // [msec]
@@ -872,7 +888,7 @@ static void GPS_NMEA(bool Correct=1)                                        // w
 #endif
   {
 #ifdef WITH_BLE_SPP
-    if(!NMEA.isGxGSV() && !NMEA.isGxTXT() && xSemaphoreTake(BLE_Mutex, 20))
+    if(!NMEA.isGxGSV() && !NMEA.isGxTXT() && !NMEA.isGARLM() && !NMEA.isPAIR() && xSemaphoreTake(BLE_Mutex, 20))
     { Format_String(BLE_UART_Write, (const char *)NMEA.Data, 0, NMEA.Len);
       BLE_UART_Write('\r'); BLE_UART_Write('\n');
       xSemaphoreGive(BLE_Mutex); }

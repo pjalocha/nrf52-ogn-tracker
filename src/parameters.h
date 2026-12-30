@@ -435,7 +435,7 @@ uint16_t StratuxPort;
     uint32_t Size = sizeof(FlashParameters);
     int Written = ParmFile.write((const uint8_t *)this, Size);
     ParmFile.close();
-    if(Written!=Size) return -2;
+    if(Written!=(int)Size) return -2;
     return Written;
 #else
     return LogFS_writeFile(Name, this, sizeof(FlashParameters));
@@ -451,7 +451,7 @@ uint16_t StratuxPort;
     if(ParmFile.size()!=Size) { ParmFile.close(); return -4; }
     int Read = ParmFile.read((uint8_t *)this, Size);
     ParmFile.close();
-    if(Read!=Size) return -2;
+    if(Read!=(int)Size) return -2;
     if(calcCheckSum()!=0) return -3;
     return Read;
 #else

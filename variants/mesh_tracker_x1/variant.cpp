@@ -15,6 +15,14 @@ const uint32_t g_ADigitalPinMap[] = {
 
 void initVariant()
 {
+    /* Power the external flash before the filesystem probes it. */
+    pinMode(PIN_FLASH_EN, OUTPUT);
+    digitalWrite(PIN_FLASH_EN, HIGH);
+
+    /* Keep the external QSPI flash deselected during early startup. */
+    pinMode(PIN_QSPI_CS, OUTPUT);
+    digitalWrite(PIN_QSPI_CS, HIGH);
+
     pinMode(PIN_LED1, OUTPUT);
     digitalWrite(PIN_LED1, LED_STATE_OFF);
 }

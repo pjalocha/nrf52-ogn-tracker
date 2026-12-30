@@ -210,11 +210,11 @@ class __attribute__((packed, aligned(4))) ADSL_Packet
 
    void Print(void) const
    { if(isPosition())
-       printf(" %d:v%d %4.1fs: %02X:%06X [%+09.5f,%+010.5f]deg %dm %+4.1fm/s %05.1fdeg %3.1fm/s\n",
+       printf(" %d:v%d %4.1fs: %02X:%06lX [%+09.5f,%+010.5f]deg %ldm %+4.1fm/s %05.1fdeg %3.1fm/s\n",
          getEncrKey(), getVersion(), 0.25*TimeStamp, getAddrTable(), getAddress(), FNTtoFloat(getLat()), FNTtoFloat(getLon()),
          getAlt(), 0.125*getClimb(), (45.0/0x40)*getTrack(), 0.25*getSpeed());
      else
-       printf(" %d:v%d %4.1fs: %02X:%06X\n",
+       printf(" %d:v%d %4.1fs: %02X:%06lX\n",
          getEncrKey(), getVersion(), 0.25*TimeStamp, getAddrTable(), getAddress() );
    }
 
@@ -1185,12 +1185,12 @@ class __attribute__((packed, aligned(4))) ADSL_RxPacket
      struct __attribute__((packed))
      { // bool Saved   :1;   // has been already saved in internal storage
        // bool Ready   :1;   // is ready for transmission
-       // bool Sent    :1;   // has already been transmitted out
        bool Alloc   :1;   // allocated in a queue or list
        bool Correct :1;   // correctly received or corrected by FEC
        uint8_t Warn :2;   // LookOut warning level
        uint8_t RxErr:4;   // number of bit errors corrected upon reception
        uint8_t RxProt:4;   // received protocol
+       bool Relayed  :1;   // has already been relayed
      } ;
    } ;
 
@@ -1212,6 +1212,16 @@ class __attribute__((packed, aligned(4))) ADSL_RxPacket
      return Len; }
 
    uint8_t PosTime(void) const { return Packet.TimeStamp; }    // [1/4sec] short timestamp 0.00..14.75 sec
+
+   uint8_t WriteAPRS(char *Msg, uint32_t Time, int32_t GeoidSepar=40, const char *ProtName="OGADSL")
+   { uint8_t Len=Packet.WriteAPRS(Msg, Time, GeoidSepar, ProtName); if(Len==0) return Len;
+     Msg[Len++]=' ';
+     Len+=Format_UnsDec(Msg+Len, (uint32_t)RxErr);
+     Msg[Len++]='e';
+     Msg[Len++]=' ';
+     Len+=Format_SignDec(Msg+Len, (int32_t)-5*RxRSSI, 2, 1);
+     Len+=Format_String(Msg+Len, "dBm");
+     Msg[Len]=0; return Len; }
 
    // calculate distance vector [LatDist, LonDist] from a given reference [RefLat, Reflon]
    int calcDistanceVector(int32_t &LatDist, int32_t &LonDist, int32_t RefLat, int32_t RefLon,

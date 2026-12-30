@@ -19,6 +19,7 @@ static const SPIFlash_Device_t FlashDevices[] = {
   ZD25WQ16B,
   P25Q16H,
   GD25Q16C,
+  GD25Q64C,
   MX25R1635F,
   S25FL116K,
   W25Q16FW,
@@ -145,6 +146,17 @@ bool LogFS_begin(void)
   if(!ExternalFlashBegun) return false;
 
   LogFSMounted = LogFS.begin(&ExternalFlash);
+#if defined(WITH_MESH_TRACKER_X1)
+  if(!LogFSMounted)
+  { uint8_t Sector[512];
+    bool Erased = ExternalFlash.readBlocks(0, Sector, 1);
+    for(uint16_t Idx=0; Erased && Idx<sizeof(Sector); Idx++)
+      if(Sector[Idx]!=0xFF) Erased=false;
+    if(Erased)
+    { Serial.println("ExternalFlash: blank X1 flash; formatting for flight logs");
+      return LogFS_format(Serial); }
+  }
+#endif
   return LogFSMounted;
 }
 

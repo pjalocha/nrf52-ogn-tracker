@@ -23,10 +23,14 @@
 const uint8_t KNOB_Tick = 15;
 #include "play.h"
 
+#ifdef WITH_ADSB
+#include "adsb.h"
+#endif
+
 #ifndef VERSION
 // Release builds override this through scripts/version.py; keep a useful
 // value for ordinary untagged local builds.
-#define VERSION "0.1.46"
+#define VERSION "0.1.47"
 #endif
 
 #ifndef SOFT_NAME
@@ -106,6 +110,9 @@ extern FlashParameters Parameters;
 
 extern SemaphoreHandle_t CONS_Mutex;
 extern SemaphoreHandle_t I2C_Mutex;
+#ifdef WITH_ADSB
+extern SemaphoreHandle_t ModeS_AcftList_Mutex;
+#endif
 // extern SemaphoreHandle_t WIFI_Mutex;
 
 extern volatile uint8_t PowerMode;               // 0=OFF, 1=low-power (reserved), 2=normal
@@ -207,7 +214,21 @@ void SysLog_Line(const char *Line, bool Timestamp, int msTimeout);
 
 #ifdef WITH_BLE_SPP
 extern SemaphoreHandle_t BLE_Mutex;
+extern int BLE_AppType;
+
+struct BLE_StatusInfo
+{ bool Connected;
+  uint8_t PeerAddr[6];
+  uint16_t MTU;
+  uint32_t ConnectedMS;
+  uint32_t RxBps;
+  uint32_t TxBps;
+  bool RSSIAvailable;
+  int8_t RSSI;
+};
+
 bool BLE_isConnected(void);
+void BLE_GetStatus(BLE_StatusInfo &Status);
 void BLE_UART_Write(char Byte);
 int  BLE_UART_Free(void);
 #endif

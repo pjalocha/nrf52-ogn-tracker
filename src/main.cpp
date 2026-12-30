@@ -27,6 +27,9 @@
 
 SemaphoreHandle_t CONS_Mutex;
 SemaphoreHandle_t I2C_Mutex;
+#ifdef WITH_ADSB
+SemaphoreHandle_t ModeS_AcftList_Mutex;
+#endif
 #ifdef WITH_BLE_SPP
 SemaphoreHandle_t BLE_Mutex;
 #endif
@@ -123,6 +126,11 @@ FlashParameters Parameters;  // parameters stored in Flash: address, aircraft ty
 
 static BLEService BLE_SPP_Service(0xFFE0);
 static BLECharacteristic BLE_SPP_Char(0xFFE1);
+static void BLE_SPP_WriteCallback(uint16_t ConnHandle, BLECharacteristic *Characteristic, uint8_t *Data, uint16_t Size);
+int BLE_AppType = 0; // what application connected: 0 = unknown, 1=OGN-Tracker, 2=XCSoar, 3=XCTrack, 4=SkyDemon
+
+static void BLE_ConnectCallback(uint16_t)
+{ BLE_AppType=0; }
 
 static void BLE_StartAdvertising()
 { Bluefruit.Advertising.stop();
@@ -139,6 +147,7 @@ static void BLE_Init(void)
 { Bluefruit.autoConnLed(false);
   Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
   if(!Bluefruit.begin(1, 0)) return;             // 1 client allowed, no connections to external servers
+  Bluefruit.Periph.setConnectCallback(BLE_ConnectCallback);
   Bluefruit.setName(Parameters.BTname);
   Bluefruit.setTxPower(0);                       // [dBm] BLE transmitter power
 
@@ -148,30 +157,93 @@ static void BLE_Init(void)
   BLE_SPP_Char.setPermission(SECMODE_OPEN, SECMODE_OPEN);
   BLE_SPP_Char.setMaxLen(Bluefruit.getMaxMtu(BLE_GAP_ROLE_PERIPH));
   BLE_SPP_Char.setUserDescriptor("BLE SPP");
+  BLE_SPP_Char.setWriteCallback(BLE_SPP_WriteCallback);
   BLE_SPP_Char.begin();
 
   BLE_StartAdvertising();
 }
 
-FIFO<char, 4096> BLE_SPP_TxFIFO;
+FIFO<char, 8192> BLE_SPP_TxFIFO;   // buffer for the characters to be sent over BLE
+FIFO<char, 2048> BLE_SPP_RxFIFO;   // buffer for the characters received from BLE
 
-bool BLE_isConnected(void) { return Bluefruit.connected(); }
+static uint16_t BLE_StatusConnHandle=BLE_CONN_HANDLE_INVALID;
+static uint32_t BLE_StatusConnectedAt=0;
+static uint32_t BLE_StatusRxBytes=0;
+static uint32_t BLE_StatusTxBytes=0;
+static uint32_t BLE_StatusRateAt=0;
+static uint32_t BLE_StatusRxBps=0;
+static uint32_t BLE_StatusTxBps=0;
+
+static void BLE_StatusStart(uint16_t ConnHandle)
+{ if(BLE_StatusConnHandle==ConnHandle) return;
+  BLE_StatusConnHandle=ConnHandle;
+  BLE_StatusConnectedAt=millis();
+  BLE_StatusRxBytes=0;
+  BLE_StatusTxBytes=0;
+  BLE_StatusRateAt=BLE_StatusConnectedAt;
+  BLE_StatusRxBps=0;
+  BLE_StatusTxBps=0;
+  BLEConnection *Conn=Bluefruit.Connection(ConnHandle);
+  if(Conn) Conn->monitorRssi(); }
+
+static void BLE_StatusUpdateRate(void)
+{ uint32_t Now=millis();
+  uint32_t Elapsed=Now-BLE_StatusRateAt;
+  if(Elapsed<1000) return;
+  BLE_StatusRxBps=(uint32_t)(((uint64_t)BLE_StatusRxBytes*1000)/Elapsed);
+  BLE_StatusTxBps=(uint32_t)(((uint64_t)BLE_StatusTxBytes*1000)/Elapsed);
+  BLE_StatusRxBytes=0;
+  BLE_StatusTxBytes=0;
+  BLE_StatusRateAt=Now; }
+
+static void BLE_SPP_WriteCallback(uint16_t, BLECharacteristic *, uint8_t *Data, uint16_t Size)
+{ uint16_t Free=BLE_SPP_RxFIFO.Free();
+  if(Size>Free) Size=Free;
+  BLE_SPP_RxFIFO.Write((const char *)Data, Size);
+  BLE_StatusRxBytes+=Size; } // discard any bytes that do not fit
+
+bool BLE_isConnected    (void) { return Bluefruit.connected(); }
 bool BLE_SPP_isConnected(void) { return BLE_SPP_Char.notifyEnabled(); }
 
 static void BLE_Loop(void)
-{ if( !BLE_isConnected() || !BLE_SPP_isConnected()) { BLE_SPP_TxFIFO.flush(); return; }
+{ if(!BLE_isConnected())
+  { BLE_StatusConnHandle=BLE_CONN_HANDLE_INVALID;
+    BLE_SPP_TxFIFO.flush(); return; }
+  uint16_t ConnHandle=Bluefruit.connHandle();
+  BLE_StatusStart(ConnHandle);
+  BLE_StatusUpdateRate();
+  if(!BLE_SPP_isConnected()) { BLE_SPP_TxFIFO.flush(); return; }
   char *Block;
   int Size=BLE_SPP_TxFIFO.getReadBlock(Block); if(Size<=0) return;
-  uint16_t ConnHandle = Bluefruit.connHandle();
   BLEConnection *Conn = Bluefruit.Connection(ConnHandle);
   int Payload = Conn ? Conn->getMtu()-3 : 20;
   if(Payload<1) Payload=20;
   if(Size>Payload) Size=Payload;
   if(BLE_SPP_Char.notify(ConnHandle, (uint8_t *)Block, Size))
-    BLE_SPP_TxFIFO.flushReadBlock(Size); }
+  { BLE_StatusTxBytes+=Size;
+    BLE_SPP_TxFIFO.flushReadBlock(Size); } }
 
-void BLE_UART_Write(char Byte) { BLE_SPP_TxFIFO.Write(Byte); }
-int  BLE_UART_Free(void) { return BLE_SPP_TxFIFO.Free(); }
+void BLE_UART_Write(char Byte)    { BLE_SPP_TxFIFO.Write(Byte); }
+int  BLE_UART_Free(void)          { return BLE_SPP_TxFIFO.Free(); }
+int  BLE_UART_Read(char &Byte)    { return BLE_SPP_RxFIFO.Read(Byte); }
+
+void BLE_GetStatus(BLE_StatusInfo &Status)
+{ memset(&Status, 0, sizeof(Status));
+  if(!BLE_isConnected())
+  { BLE_StatusConnHandle=BLE_CONN_HANDLE_INVALID;
+    return; }
+  uint16_t ConnHandle=Bluefruit.connHandle();
+  BLEConnection *Conn=Bluefruit.Connection(ConnHandle);
+  if(!Conn) return;
+  Status.Connected=true;
+  ble_gap_addr_t Peer=Conn->getPeerAddr();
+  memcpy(Status.PeerAddr, Peer.addr, sizeof(Status.PeerAddr));
+  Status.MTU=Conn->getMtu();
+  Status.ConnectedMS=millis()-BLE_StatusConnectedAt;
+  Status.RxBps=BLE_StatusRxBps;
+  Status.TxBps=BLE_StatusTxBps;
+  Status.RSSI=Conn->getRssi();
+  Status.RSSIAvailable=Status.RSSI!=0; }
 
 #endif
 
@@ -581,7 +653,9 @@ void setup()
 #else
   InternalFS.begin();
 #endif
+#if !defined(WITH_MESH_TRACKER_X1)
   HardwareStatus.SPIFFS = LogFS_begin();
+#endif
 #ifdef WITH_INTERNAL_FS
   int ParameterRead=InternalFSReady ? Parameters.ReadFromNVS() : -2;
   // ReadFromNVS checks both the exact record size and the checksum.  An absent,
@@ -611,6 +685,9 @@ void setup()
 
   CONS_Mutex = xSemaphoreCreateMutex();
   I2C_Mutex = xSemaphoreCreateMutex();
+#ifdef WITH_ADSB
+  ModeS_AcftList_Mutex = xSemaphoreCreateMutex();
+#endif
 #ifdef WITH_TASK_STATS
   TaskStats_Init();
 #endif
@@ -667,10 +744,13 @@ void setup()
   // Serial.print("FreeRTOS tick [Hz] = ");
   // Serial.println(configTICK_RATE_HZ);
 
+  GPS_UART_Init(GPS_getBaudRate());
+#ifdef WITH_MESH_TRACKER_X1
+  // The X1 flash power is enabled from initVariant() before probing it here.
+  HardwareStatus.SPIFFS = LogFS_begin();
+#endif
   LogFS_printStatus(Serial);
   LogFS_listRoot(Serial);
-
-  GPS_UART_Init(GPS_getBaudRate());
 #ifdef WITH_BLE_SPP
   BLE_Init();
 #endif
@@ -753,13 +833,33 @@ static void ReadParameters(void)  // read parameters requested by the user in th
 #ifdef WITH_LOOKOUT
 static void ListTraffic(void)
 { char Line[160];
+  if(!xSemaphoreTake(CONS_Mutex, 100)) return;                 // ask exclusivity on UART1
   for( uint8_t Idx=0; Idx<Look.MaxTargets; Idx++)
   { const LookOut_Target *Tgt = Look.Target+Idx; if(!Tgt->Alloc) continue;
     int Len=Tgt->Print(Line);
     Line[Len++]=' ';
     Len+=Tgt->Pos.Print(Line+Len);
     Serial.printf("%2d: %s\n", Idx, Line); }
-}
+  xSemaphoreGive(CONS_Mutex); }
+
+#endif
+
+#ifdef WITH_ADSB
+static void ListADSB(void)
+{ char Line[160];
+  if(!xSemaphoreTake(CONS_Mutex, 100)) return;                 // ask exclusivity on UART1
+  if(!xSemaphoreTake(ModeS_AcftList_Mutex, 20))                // ask exclusivity on UART1
+  { xSemaphoreGive(ModeS_AcftList_Mutex);
+    return ; }
+  Serial.printf("Acft:%d RSSI Max:%5.1fdBm Bkg:%5.1fdBm\n",
+    ModeS_AcftList.Acfts(), ModeS_AcftList.MaxRSSI, Radio_ModeSBkgRSSI);
+  for(auto it=ModeS_AcftList.AcftList.begin(); it!=ModeS_AcftList.AcftList.end(); ++it)
+  { uint32_t Addr=it->first;
+    ModeS_AcftData &Acft = it->second;
+    Acft.Print(Line, millis());
+    Serial.printf("%u:%06X: %s\n", Addr>>24, Addr&0xFFFFFF, Line); }
+  xSemaphoreGive(ModeS_AcftList_Mutex);
+  xSemaphoreGive(CONS_Mutex); }
 #endif
 
 #ifdef WITH_CONFIG
@@ -913,6 +1013,7 @@ static void ProcessCtrlO(void)
 
 static int ProcessInput(void)
 {
+  const uint8_t CtrlA = 'A'-'@';
   const uint8_t CtrlB = 'B'-'@';
   const uint8_t CtrlC = 'C'-'@';
   const uint8_t CtrlF = 'F'-'@';
@@ -925,7 +1026,7 @@ static int ProcessInput(void)
   const uint8_t CtrlX = 'X'-'@';
 
   int Count=0;
-  for( ; ; )
+  for( ; ; )                                                      // process console input
   { uint8_t Byte; int Err=CONS_UART_Read(Byte); if(Err<=0) break; // get byte from console, if none: exit the loop
     Count++;
     if(Byte==CtrlC) ProcessCtrlC();                                // if Ctrl-C: print parameters
@@ -941,6 +1042,9 @@ static int ProcessInput(void)
 #ifdef WITH_LOOKOUT
     if(Byte==CtrlT) ListTraffic();                                 // if Ctrl-T: print traffic
 #endif
+#ifdef WITH_ADSB
+    if(Byte==CtrlA) ListADSB();
+#endif
     if(Byte==CtrlX) ProcessCtrlX();                                // double Ctrl-X restarts the system
     NMEA.ProcessByte(Byte);                                       // pass the byte through the NMEA processor
     if(NMEA.isComplete())                                         // if complete NMEA:
@@ -948,6 +1052,55 @@ static int ProcessInput(void)
       NMEA.Clear(); }                                             // clear the NMEA processor for the next sentence
   }
   return Count; }
+
+// ================================================================================================
+
+#ifdef WITH_BLE_SPP
+static NMEA_RxMsg BLE_NMEA;
+
+static void BLE_PrintPOGNS(void)                                   // print parameters in the $POGNS form
+{ if(!xSemaphoreTake(BLE_Mutex, 20)) return;
+  // BLE_UART_Free()
+  int Len=Parameters.WritePOGNS(Line);
+  Format_String(BLE_UART_Write, Line);
+  Len=Parameters.WritePOGNS_Pilot(Line);
+  Format_String(BLE_UART_Write, Line);
+  Len=Parameters.WritePOGNS_Acft(Line);
+  Format_String(BLE_UART_Write, Line);
+  Len=Parameters.WritePOGNS_Comp(Line);
+  Format_String(BLE_UART_Write, Line);
+  xSemaphoreGive(BLE_Mutex); }
+
+static void BLE_ReadParameters(void)  // read parameters requested by the user in the NMEA sent.
+{ // Serial.printf("BLE_ReadParameters() %d\n", BLE_NMEA.isChecked());
+  if( /* (!BLE_NMEA.hasCheck()) || */ BLE_NMEA.isChecked() )
+  { if(BLE_NMEA.Parms==0) { BLE_PrintPOGNS(); return; }            // if no parameter given
+    Parameters.ReadPOGNS(BLE_NMEA);
+    Parameters.WriteToNVS();                                                  // erase and write the parameters into >
+  }
+}
+
+static void ProcessBLE_NMEA(void)     // process a valid NMEA that we got to the console
+{
+  if(BLE_NMEA.isPOGNS()) { BLE_ReadParameters(); BLE_AppType=1; }
+  // if(BLE_NMEA.isPFLA()) BLE_ReadPFLA();
+}
+
+static int ProcessBLEinput(void)
+{ int Count=0;
+  for( ; ; )                                                      // process console input
+  { char Byte; int Err=BLE_UART_Read(Byte); if(Err<=0) break; // get byte from console, if none: exit the loop
+    // Serial.printf("%c", Byte);   // this is to print what BLE is sending to us
+    Count++;
+    BLE_NMEA.ProcessByte(Byte);                                       // pass the byte through the NMEA processor
+    if(BLE_NMEA.isComplete())                                         // if complete NMEA:
+    { ProcessBLE_NMEA();                                              // interpret the NMEA
+      BLE_NMEA.Clear(); }                                             // clear the NMEA processor for the next sentence
+  }
+  return Count; }
+#endif
+
+// ================================================================================================
 
 #ifdef WITH_SHUTDOWN
 void Tracker_ShutdownRequest(void)
@@ -981,7 +1134,11 @@ static void Tracker_Shutdown(void)
 #ifdef WITH_LOG
   if(!FlashLog_PrepareShutdown(10000))
   { Tracker_ShutdownInProgress=false;
+#ifdef WITH_OLED
     OLED_ShutdownFailed();
+#else
+    Serial.println("Shutdown delayed: flash log did not close");
+#endif
     return; }
 #endif
   LogFS_shutdown();                    // unmount/sync was done by LOG; deinit flash bus
@@ -1063,4 +1220,7 @@ void loop()
   OLED_MenuButton.loop();
 #endif
   while(ProcessInput()>0);         // handle console input
+#ifdef WITH_BLE_SPP
+  while(ProcessBLEinput()>0);      // handle application input over BLE
+#endif
 }

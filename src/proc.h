@@ -13,7 +13,9 @@ extern const LookOut_Target *LookOut_AlarmTgt;      // the most alarming target 
 
 extern uint32_t RxProc_Count[8];      // counters for correctly received packets
 
-// extern FlightMonitor Flight;
+#ifdef WITH_ADSB
+extern ModeS_ErrorCorrector ModeS_AcftList;   // error corrector and aircraft list for Mode-S 
+#endif
 
 #ifdef WITH_ESP32
 const uint8_t RelayQueueSize = 32;

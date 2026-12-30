@@ -1,9 +1,14 @@
-
 #pragma once
+
+#ifdef ARDUINO  // Arduino defines PI as a macro thus it gets replaced everywhere
+#undef PI
+#endif
 
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+
+#include <map>
 
 #include "format.h"
 #include "intmath.h"
@@ -26,12 +31,13 @@ class ADSB_Packet
    static const uint8_t  PreambleChips = 16;           // number of chips in the preamble: chip = 0.5usec
 
    union
-   { uint8_t Data[DataBytes+2];
+   { uint8_t Data[DataBytes];
      struct
      { uint8_t   DF   ;                                // Downlink Format and CA/CF/AF
        uint8_t   AA[3];                                // Aircraft Address: ICAO or other
        uint8_t   ME[7];                                // MEssage: 7 bytes
        uint8_t   PI[3];                                // Parity Integrity
+/*
         int8_t   RSSI;                                 // [dBm]
        union
        { uint8_t   Flags;
@@ -39,12 +45,13 @@ class ADSB_Packet
          { uint8_t CorrErr :3;                         // number of corrected bits
            uint8_t SNR     :5; } __attribute__((packed)) ; // [dB]
        } ;
+*/
      } __attribute__((packed)) ;
    } ;
 
   public:
    void clear(void)                                    // clear the whole packet
-   { for(uint8_t Idx=0; Idx<DataBytes+2; Idx++) Data[Idx]=0; }
+   { for(uint8_t Idx=0; Idx<DataBytes; Idx++) Data[Idx]=0; }
 
    void clearME(void)                                  // clear the message part
    { for(uint8_t Idx=0; Idx<7; Idx++) ME[Idx]=0; }
@@ -726,16 +733,16 @@ class ADSB_Packet
      ME[6]|=Diff; }
 
    int Print(char *Line, int32_t RefLat, int32_t RefLon)
-   { int Len=sprintf(Line, "DF%2d:%d AA:%06X TC%02d:%d PI:%06X", getDF(), getCA(), getAA(), getTC(), getST(), checkPI() );
+   { int Len=sprintf(Line, "DF%2d:%d AA:%06lX TC%02d:%d PI:%06lX", getDF(), getCA(), getAA(), getTC(), getST(), checkPI() );
      uint8_t DF=getDF();
      if( DF==17 || DF==18 )
      { if(isAcftIdent()) { char Call[10]; getCallSign(Call); Len+=sprintf(Line+Len, " %02X %.8s", getAcftCat(), Call); }
-       if(isAirNoPos())  { if(hasAirAlt()) Len+=sprintf(Line+Len, " %6dft", getAirAlt()); }
+       if(isAirNoPos())  { if(hasAirAlt()) Len+=sprintf(Line+Len, " %6ldft", getAirAlt()); }
        if(isAirPos())    { Len+=sprintf(Line+Len, " %c%c", isUTCsync()?'U':' ', isOddCPR()?'o':'e');
                            int32_t Lat = decodeAirLat(RefLat); int32_t Lon = decodeAirLon(RefLon, Lat);
                            Len+=sprintf(Line+Len, " [%8.6f, %8.6f] [%+10.6f, %+11.6f]", 1.0/0x20000*getLatCPR17b(), 1.0/0x20000*getLonCPR17b(),
                                   (90.0/0x40000000)*Lat, (90.0/0x40000000)*Lon);
-                           if(hasAirAlt()) Len+=sprintf(Line+Len, " %6dft", getAirAlt()); }
+                           if(hasAirAlt()) Len+=sprintf(Line+Len, " %6ldft", getAirAlt()); }
        if(isSurfPos())   { Len+=sprintf(Line+Len, " %c%c", isUTCsync()?'U':' ', isOddCPR()?'o':'e');
                            int32_t Lat = decodeSurfLat(RefLat); int32_t Lon = decodeSurfLon(RefLon, Lat);
                            Len+=sprintf(Line+Len, " [%8.6f, %8.6f] [%+10.6f, %+11.6f]", 1.0/0x20000*getLatCPR17b(), 1.0/0x20000*getLonCPR17b(),
@@ -761,7 +768,7 @@ class ADSB_Packet
      return Len; }
 
    void Print(int32_t RefLat, int32_t RefLon)
-   { printf("DF%2d:%d AA:%06X TC%02d:%d PI:%06X", getDF(), getCA(), getAA(), getTC(), getST(), checkPI() );
+   { printf("DF%2d:%d AA:%06lX TC%02d:%d PI:%06lX", getDF(), getCA(), getAA(), getTC(), getST(), checkPI() );
      uint8_t DF=getDF();
      if( DF==17 || DF==18 )
      { if(isAcftIdent()) { char Call[10]; getCallSign(Call); printf(" %02X %.8s", getAcftCat(), Call); }
@@ -769,7 +776,7 @@ class ADSB_Packet
                            int32_t Lat = decodeAirLat(RefLat); int32_t Lon = decodeAirLon(RefLon, Lat);
                            printf(" [%8.6f, %8.6f] [%+10.6f, %+11.6f]", 1.0/0x20000*getLatCPR17b(), 1.0/0x20000*getLonCPR17b(),
                                   (90.0/0x40000000)*Lat, (90.0/0x40000000)*Lon);
-                           if(hasAirAlt()) printf(" %6dft", getAirAlt()); }
+                           if(hasAirAlt()) printf(" %6ldft", getAirAlt()); }
        if(isSurfPos())   { printf(" %c%c", isUTCsync()?'U':' ', isOddCPR()?'o':'e');
                            int32_t Lat = decodeSurfLat(RefLat); int32_t Lon = decodeSurfLon(RefLon, Lat);
                            printf(" [%8.6f, %8.6f] [%+10.6f, %+11.6f]", 1.0/0x20000*getLatCPR17b(), 1.0/0x20000*getLonCPR17b(),
@@ -1014,6 +1021,296 @@ static uint32_t ZoneSize[60] =
   71582788  // 60 zones
 } ;
    return ZoneSize[Zones-1]; } ;
+
+} ;
+
+// =========================================================================================================
+
+class ModeS_AcftData
+{ public:
+   uint32_t UpdTime;        // [ms]
+   uint32_t PktCount;       // [packets]
+   float    RSSI;           // [dBm]
+   uint16_t Track;
+   uint16_t Speed;          // [kt]
+    int16_t Climb;          // [fpm]
+    int16_t HeightDiff;     // [ft]
+   uint16_t SSR;
+   uint16_t StdAlt;         // [ft]
+   uint16_t HAE;            // [ft]
+   char     Call[9];
+   uint8_t  Cat;
+   union
+   { uint16_t Flags;
+     struct
+     { bool hasPos   :1;
+       bool hasStdAlt:1;
+       bool hasHAE   :1;
+       bool hasSpeed :1;
+       bool hasTrack :1;
+       bool hasClimb :1;
+       bool hasHeightDiff:1;
+       bool hasIdent :1;
+       bool hasSSR   :1;
+       bool isGround :1;
+     } ;
+   } ;
+
+  public:
+   ModeS_AcftData() { PktCount=0; RSSI=0; Flags=0; Cat=0; Call[0]=0; }
+
+   int Print(char *Line, uint32_t msTime)
+   { int Len=0;
+     Len+=sprintf(Line+Len, "%02X:%-8s", Cat, Call);
+     if(hasTrack) Len+=sprintf(Line+Len, " %03.0f", 360.0/0x10000*Track);
+            else  Len+=sprintf(Line+Len, " ---");
+     if(hasSpeed) Len+=sprintf(Line+Len, "/%3dkt", Speed);
+            else  Len+=sprintf(Line+Len, "/---kt");
+     if(hasStdAlt) Len+=sprintf(Line+Len, " %5dft", StdAlt);
+            else   Len+=sprintf(Line+Len, " -----ft");
+     if(hasClimb) Len+=sprintf(Line+Len, " %+5dfpm", Climb);
+            else  Len+=sprintf(Line+Len, " -----fpm");
+     if(hasHeightDiff) Len+=sprintf(Line+Len, " %+5dft", HeightDiff);
+                 else  Len+=sprintf(Line+Len, " -----ft");
+     if(hasSSR)   Len+=sprintf(Line+Len, " %04X", SSR);
+            else  Len+=sprintf(Line+Len, " ----");
+     uint32_t Age=msTime-UpdTime;
+     Len+=sprintf(Line+Len, " %+6.1fdBm %4.1fs Pkts:%4lu", RSSI, 0.001f*Age, PktCount);
+     return Len; }
+
+   uint8_t Process(const ADSB_Packet *Packet, float RSSI, uint32_t msTime)
+   { uint8_t DF=Packet->getDF();
+     UpdTime=msTime;                                            // set the update time
+     bool FirstPacket = PktCount==0;
+     if(FirstPacket) this->RSSI = RSSI;                         // if first packet for this Addr set the RSSI
+                else this->RSSI += 0.125f*(RSSI-this->RSSI);    // otherwize update the RSSI
+     if(PktCount<0xFFFF) PktCount++;                            // count packets
+     if(Packet->isADSB())
+     { if(Packet->isAcftIdent())                                // indentify packet
+       { Cat = Packet->getAcftCat(); Packet->getAcftCall(Call); hasIdent=1; return 1; }
+       if(Packet->isVelocity())                                 // velocity packet
+       { Track=0; Speed=0;
+         uint8_t Stat = Packet->getHeadingSpeed(Track, Speed);
+         hasSpeed=Stat&1;
+         hasTrack=Stat&2;
+         Climb=0; hasClimb=0;
+         if(Packet->hasClimbRate()) { Climb=Packet->getClimbRate(); hasClimb=1; }
+         if(Packet->hasHeightDiff()) { HeightDiff=Packet->getHeightDiff(); hasHeightDiff=1; }
+         return Stat; }
+       ///
+       return 0; }
+     else if(DF==0 || DF==4 || DF==16)                           // Mode-S with altitude or TCAS
+     { uint16_t AC=Packet->getAltCode();
+       int32_t pAlt=0;
+       if(Packet->ModeSalt(pAlt, AC)>0) { StdAlt=pAlt; hasStdAlt=1; }
+       return  hasStdAlt; }
+     else if(DF==5)                                               // Mode-S with SSR
+     { uint16_t AC=Packet->getAltCode();
+       SSR=Packet->ModeSsquawk(AC); hasSSR=1;
+       return hasSSR; }
+     return 0; }
+
+} ;
+
+class ModeS_RadarCode
+{ public:
+   uint32_t UpdTime;
+   uint32_t PktCount;
+
+  public:
+   ModeS_RadarCode() { PktCount=0; }
+
+} ;
+
+class ModeS_ErrorCorrector
+{ public:
+   std::map<uint32_t, ModeS_AcftData> AcftList;  // list of transponder and non-transponder (DF18) aircraft:
+                                                 // DF18 address have bit #25 set
+                                                 // non-ICAO aircraft has bit #24 set (not implemented yet)
+   std::map<uint8_t, ModeS_RadarCode> RadarList; // list of radar codes: returned in the DF11 CRC lower 7-bits
+   float AverRSSI;
+   float MaxRSSI;
+
+    int32_t Lat;
+    int32_t Lon;
+    int16_t LatCos;
+    uint16_t HAE;
+    uint16_t StdAlt;
+    int16_t HeightDiff;
+
+  public:
+   ModeS_ErrorCorrector() { AverRSSI=(-120); MaxRSSI=(-120); }
+
+   int Acfts(void) const { return AcftList.size(); }            // how many aircrafts are in
+
+   ModeS_AcftData *FindAcftData(uint32_t Addr)                  // find given aircraft address in the list
+   { auto it=AcftList.find(Addr); if(it==AcftList.end()) return 0;
+     return &it->second; }
+
+   void ProcessAcft(uint32_t Addr, uint8_t *Data, float RSSI, uint32_t msTime) // enter a new packet into the list
+   { ModeS_AcftData &AcftData=AcftList[Addr];                               // get the Addr from the list
+     AcftData.Process((ADSB_Packet *)Data, RSSI, msTime); }
+
+   void ProcessRadar(uint8_t Code, uint32_t msTime)             // enter a new radar code into the list
+   { if(Code==0 || Code>=128) return;
+     ModeS_RadarCode &Radar=RadarList[Code];
+     Radar.UpdTime=msTime;
+     Radar.PktCount++; }
+
+   void Clean(uint32_t msTime, uint32_t MaxIdle=30000)          // clean away idle aircraft and radar codes from the list
+   { float Max=(-120);
+     float Aver=0; int Count=0;
+     for(auto it=AcftList.begin(); it!=AcftList.end(); )        // got through the list of aircraft
+     { float RSSI = it->second.RSSI;
+       Aver+=RSSI; Count++;
+       if(RSSI>Max) Max=RSSI;
+       uint32_t Age = msTime-it->second.UpdTime;                 // Age
+       if(Age>MaxIdle) it=AcftList.erase(it);
+       else if(it->second.PktCount<=1 && Age>MaxIdle/2) it=AcftList.erase(it);
+       else ++it; }
+     for(auto it=RadarList.begin(); it!=RadarList.end(); )      // go through the list of Radar codes
+     { uint32_t Age = msTime-it->second.UpdTime;
+       if(Age>MaxIdle) it=RadarList.erase(it);
+                  else ++it; }
+     if(Count>0) AverRSSI=Aver/Count;
+            else AverRSSI=(-120);
+     MaxRSSI=Max; }
+
+   uint8_t ProcessLongPkt(uint32_t &Addr, uint8_t *Data, uint8_t *Dead, float RSSI, uint32_t msTime)
+   { Addr=0;
+     uint8_t DeadBit[8];                                               // list of dead bits
+     uint8_t DeadBits=IndexDeadBits(DeadBit, Dead, 14);
+     uint32_t CRC = ADSB_Packet::checkPI(Data, 14);                    // raw CRC before any correction
+     uint8_t CorrBits = CorrectLongPkt(Data, CRC, DeadBit, DeadBits);  // attempt to get correct CRC
+     if(CorrBits==0xFF) return CorrBits;                               // if failed then give up
+     uint8_t DF=Data[0]>>3;
+     if(DF==17 || DF==18)                                              // if ADS-B packet
+     { Addr=ADSB_Packet::Pack3bytes(Data+1);                           // extract the address
+       if(DF==18) Addr|=0x2000000;                                     // set bit #25 for non-transponder aircraft
+       if(CorrBits<=4) ProcessAcft(Addr, Data, RSSI, msTime); }
+     else if(DF==16)                                                   // if long TCAS packet
+     { Addr=CRC;                                                       // address = CRC
+       if(CorrBits<=1) ProcessAcft(Addr, Data, RSSI, msTime); }
+     //
+     return CorrBits; }
+
+   uint8_t CheckLongPacket(uint8_t *Data, uint32_t &CRC)
+   { uint8_t DF=Data[0]>>3;
+     if(DF>21) return 0xFF;                                              //
+     if(DF>=17 && DF<=19)                                                // for DF17/18/19
+     { if(CRC==0x000000) return 0;                                       // if CRC is zero then no corrections
+       // uint8_t ErrBit=ADSB_FindLongSyndrome(CRC);                        // see if a single-bit syndrome
+       // if(ErrBit<112)                                                    // if indeed a single-bit syndrome
+       // { FlipBit(Data, ErrBit);                                         // then correct the single bit
+       //   CRC^=ModeS_LongSyndrome[ErrBit];                                // adjust the CRC
+       //   return 1; }                                                     // return number of corrected bits
+       else return 0xFF;                                                 // otherwise give up
+     }
+     else if(DF==16)                                                     // for DF16 the CRC output must be an ICAO
+     { return FindAcftData(CRC)?0:0xFF; }
+     else if(DF==20 || DF==21)
+     { return HasAcftLow16(CRC&0xFFFF)?0:0xFF; }                          // here we must match only the 16-lower bits of the CRC
+     return 0xFF; }
+
+   bool HasAcftLow16(uint16_t Low16) const
+   { for(const auto &Entry : AcftList)
+     { uint32_t Addr = Entry.first;
+       if(Addr&0x1000000) break;
+       if((Addr&0xFFFF)==Low16) return true; }
+     return false; }
+
+   uint8_t CorrectLongPkt(uint8_t *Data, uint32_t &CRC, const uint8_t *DeadBit, uint8_t DeadBits)
+   { uint8_t Err=CheckLongPacket(Data, CRC); if(Err!=0xFF) return DeadBits+Err; // if CRC syndrome already zero then we are>
+     if(DeadBits==0) return 0xFF;
+     uint8_t Loops = 1<<DeadBits; uint8_t PrevGrayIdx=0;
+     for(uint8_t Idx=1; Idx<Loops; Idx++)                              // loop through all combination of bad bit flips
+     { uint8_t GrayIdx= Idx ^ (Idx>>1);                                // use Gray code to change flip just one bit at a time
+       uint8_t BitExp = GrayIdx^PrevGrayIdx;
+       uint8_t Bit = CTZ(BitExp);
+       FlipBit(Data, DeadBit[Bit]);
+       CRC ^= ModeS_LongSyndrome[DeadBit[Bit]];
+       uint8_t Err=CheckLongPacket(Data, CRC);                         // check the CRC and ev. correct a single bit
+       if(Err!=0xFF) return DeadBits+Err; // CSB(GrayIdx)+Err;         // if success then return total numbe>
+       PrevGrayIdx=GrayIdx; }
+     uint8_t FlipBitIdx = DeadBit[DeadBits-1];
+     FlipBit(Data, FlipBitIdx);
+     CRC ^= ModeS_LongSyndrome[FlipBitIdx];
+     return 0xFF; }
+
+   uint8_t ProcessShortPkt(uint32_t &Addr, uint8_t *Data, uint8_t *Dead, float RSSI, uint32_t msTime)
+   { Addr=0;
+     uint8_t DeadBit[8];
+     uint8_t DeadBits=IndexDeadBits(DeadBit, Dead, 7);
+     uint32_t CRC = ADSB_Packet::checkPI(Data, 7);
+     uint8_t CorrBits = CorrectShortPkt(Data, CRC, DeadBit, DeadBits);
+     if(CorrBits==0xFF) return CorrBits;
+     uint8_t DF=Data[0]>>3;
+     if(DF==11)
+     { Addr=ADSB_Packet::Pack3bytes(Data+1);
+       if(CorrBits<=1)
+       { ProcessAcft(Addr, Data, RSSI, msTime);
+         ProcessRadar(CRC, msTime); }
+     }
+     else if(DF==0 || DF==4 || DF==5)
+     { Addr=CRC;
+       if(CorrBits<=1) ProcessAcft(Addr, Data, RSSI, msTime); }
+     return CorrBits; }
+
+   uint8_t CorrectShortPkt(uint8_t *Data, uint32_t &CRC, const uint8_t *DeadBit, uint8_t DeadBits)
+   { uint8_t Err=CheckShortPacket(Data, CRC); if(Err!=0xFF) return DeadBits+Err; // if CRC syndrome already zero then we are>
+     if(DeadBits==0) return 0xFF;
+     uint8_t Loops = 1<<DeadBits; uint8_t PrevGrayIdx=0;
+     for(uint8_t Idx=1; Idx<Loops; Idx++)                              // loop through all combination of bad bit flips
+     { uint8_t GrayIdx= Idx ^ (Idx>>1);                                // use Gray code to change flip just one bit at a time
+       uint8_t BitExp = GrayIdx^PrevGrayIdx;
+       uint8_t Bit = CTZ(BitExp);
+       FlipBit(Data, DeadBit[Bit]);
+       CRC ^= ModeS_ShortSyndrome[DeadBit[Bit]];
+       uint8_t Err=CheckShortPacket(Data, CRC);                         // check the CRC and ev. correct a single bit
+       if(Err!=0xFF) return DeadBits+Err; // CSB(GrayIdx)+Err;         // if success then return total numbe>
+       PrevGrayIdx=GrayIdx; }
+     uint8_t FlipBitIdx = DeadBit[DeadBits-1];
+     FlipBit(Data, FlipBitIdx);
+     CRC ^= ModeS_ShortSyndrome[FlipBitIdx];
+     return 0xFF; }
+
+   uint8_t CheckShortPacket(uint8_t *Data, uint32_t &CRC)
+   { uint8_t DF=Data[0]>>3;
+     if(DF>11) return 0xFF;                                              //
+     if(DF==11)                                                          // for DF11
+     { if((CRC&0xFFFF80)==0x000000) return 0;                            // if CRC is zero then no corrections
+       else return 0xFF;                                                 // otherwise give up
+     }
+     else if(DF==0 || DF==4 || DF==5)                                    // for DF0/4/5 the CRC output must be an ICAO
+     { return FindAcftData(CRC)?0:0xFF; }
+     return 0xFF; }
+
+   static uint8_t IndexDeadBits(uint8_t *DeadBit, const uint8_t *Err, uint8_t Bytes)
+   { uint8_t DeadIdx=0;
+     uint8_t BitIdx=0;
+     for(uint8_t Idx=0; Idx<Bytes; Idx++)                       // loop over dead bit mask bytes
+     { uint8_t Byte=Err[Idx]; if(Byte==0) { BitIdx+=8; continue; } // skip zero bytes right away
+       for( uint8_t Bits=8; ; )                                 // for non-zero bytes
+       { if(Byte==0) { BitIdx+=Bits; break; }
+         uint8_t Skip=CLZ(Byte);                                // number of leading zeros
+         BitIdx+=Skip;
+         DeadBit[DeadIdx++]=BitIdx;                             // record this dead bit
+         BitIdx++; Byte<<=Skip+1; Bits-=Skip+1; }                         // skip past this dead bit
+     }
+     return DeadIdx; }                                          // return number of dead bits
+
+   static void FlipBit(uint8_t *Data, uint8_t Bit)                           // flip a single bit of the packet, for error co>
+   { uint8_t Idx=Bit>>3; Bit=(Bit&7)^7;
+     uint8_t Mask = 1<<Bit;
+     Data[Idx]^=Mask; }
+
+   inline static uint8_t CLZ(uint8_t Byte) // { return CLZlookup[Byte]; }         // Count Leading Zero's
+   { if(Byte==0) return 8;
+     return __builtin_clz(Byte)-24; } // this is tricky: we don't really know how many bits the __builtin_clz takes
+
+   inline static uint8_t CTZ(uint8_t Byte) // { return CTZlookup[Byte]; }         // Count Trailing Zero's
+   { if(Byte==0) return 8;
+     return __builtin_ctz(Byte); }
 
 } ;
 

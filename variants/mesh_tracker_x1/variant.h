@@ -38,6 +38,16 @@ static const uint8_t MOSI = PIN_SPI_MOSI;
 static const uint8_t MISO = PIN_SPI_MISO;
 static const uint8_t SCK = PIN_SPI_SCK;
 
+#define PIN_QSPI_SCK (19u)  // P0.19
+#define PIN_QSPI_CS  (20u)  // P0.20
+#define PIN_QSPI_IO0 (21u)  // P0.21
+#define PIN_QSPI_IO1 (22u)  // P0.22
+#define PIN_QSPI_IO2 (23u)  // P0.23
+#define PIN_QSPI_IO3 (32u)  // P1.00
+#define PIN_FLASH_EN (15u)  // P0.15
+
+#define EXTERNAL_FLASH_USE_QSPI
+
 #define WIRE_INTERFACES_COUNT 1
 #define PIN_WIRE_SDA (47u) // P1.15
 #define PIN_WIRE_SCL (46u) // P1.14

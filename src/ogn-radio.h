@@ -51,6 +51,8 @@ extern FIFO<FSK_RxPacket,             8> FSK_RxFIFO;
 #if defined(WITH_ADSB) && defined(WITH_LR2021)
 extern FIFO<ModeS_RxPacket,          64> ModeS_RxFIFO;
 extern uint32_t Radio_ModeSDropCount;
+extern float    Radio_ModeSBkgRSSI;      // [dBm] 1090 MHz background noise estimate
+extern float    Radio_ModeSPeakRSSI;
 int Radio_ModeSSlot(uint32_t msTimeLen, TimeSync &TimeRef);
 #endif
 

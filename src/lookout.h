@@ -145,7 +145,7 @@ class LookOut_Target           // describes a flying aircrafts
                 0.5*Pred, 0.5*DistMargin, 0.5*HorDist, 0.5*TimeMargin, 0.5*MissDist, 0.5*MissTime, WarnLevel);
      return Len; }
 
-   uint8_t WritePFLAA(char *NMEA) const
+   uint8_t WritePFLAA(char *NMEA, bool Strict) const             // Strict=1 for SkyDemon
    { uint8_t Len=0;
      Len+=Format_String(NMEA+Len, "$PFLAA,");                      // sentence name and alarm-level (but no alarms for trackers)
      NMEA[Len++]='0'+WarnLevel;                                    // warning level
@@ -157,15 +157,14 @@ class LookOut_Target           // describes a flying aircrafts
      Len+=Format_SignDec(NMEA+Len, (int32_t)dZ/2, 1, 0, 1);        // [m] relative altitude
      NMEA[Len++]=',';
      uint8_t AddrType = (ID>>24)&0x03F;
-     if(AddrType<4) AddrType=4;
-     else if(AddrType>6) AddrType=6;
-     AddrType-=4;
-// #ifdef WITH_SKYDEMON                                            // SkyDemon hack which accepts only 1 or 2
-//      if(AddrType!=1) AddrType=2;
-//      bool ICAO=AddrType==5;                                        //
-// #endif
-//      NMEA[Len++]='2'-ICAO;                                         // address-type (3=OGN, but not accepted by SkyDemon)
-     NMEA[Len++]='0'+AddrType;                                         // address-type (3=OGN, but not accepted by SkyDemon)
+     if(Strict)                                                    // strict, for SkyDemon
+     { if(AddrType<4) AddrType=4;
+       else if(AddrType>6) AddrType=6;
+       AddrType-=4; }
+     else                                                          // less strict: allow address-type above 2
+     { if(AddrType<4) AddrType=4;
+       AddrType-=4; }
+     NMEA[Len++]='0'+AddrType;                                     // address-type (3=OGN, but not accepted by SkyDemon)
      NMEA[Len++]=',';
      uint32_t Addr = ID&0xFFFFFF;                                  // [24-bit] address
      Len+=Format_Hex(NMEA+Len, (uint8_t)(Addr>>16));               // 24-bit address: RND, ICAO, FLARM, OGN
@@ -176,8 +175,8 @@ class LookOut_Target           // describes a flying aircrafts
      Len+=Format_UnsDec(NMEA+Len, ((uint32_t)Pos.Heading*45+0x1000)>>13);  // [deg] heading - without decimal part
      NMEA[Len++]=',';
      // Len+=Format_SignDec(NMEA+Len, ((int32_t)Pos.Turn*225+0x800)>>12, 2, 1); // [deg/sec] turn rate
-     // for now we drop the turn-rate, as we are not sure how SkyDemon takes it
-     // if(Pos.hasTurn) Len+=Format_SignDec(NMEA+Len, ((int32_t)Pos.Turn*45+0x1000)>>13, 1, 0, 1); // [deg/s] turning rate - without decimal part
+     if(!Strict)                         // for SkyDemon drop the turn-rate, as we are not sure how SkyDemon takes it
+     { if(Pos.hasTurn) Len+=Format_SignDec(NMEA+Len, ((int32_t)Pos.Turn*45+0x1000)>>13, 1, 0, 1); } // [deg/s] turning rate - without decimal part
      NMEA[Len++]=',';
      // Len+=Format_UnsDec(NMEA+Len, (uint32_t)Pos.Speed*5, 2, 1);              // [approx. m/s] ground speed
      Len+=Format_UnsDec(NMEA+Len, (uint32_t)Pos.Speed/2, 1);              // [approx. m/s] ground speed - without decimal
@@ -318,27 +317,27 @@ template <const uint8_t MaxTgts=32>
      NMEA[Len]=0;
      return Len; }
 
-   void PrintPFLA(void)                                    // print (for debug) $PFLAU and PFLAA
+   void PrintPFLA(bool Strict)                                    // print (for debug) $PFLAU and PFLAA
    { WritePFLAU(Line); printf("%s", Line);
      for(uint8_t Idx=0; Idx<MaxTargets; Idx++)
      { if(!Target[Idx].Alloc) continue;
        // if(WarnLevel>0 && Target[Idx].DistMargin) continue;
-       Target[Idx].WritePFLAA(Line);
+       Target[Idx].WritePFLAA(Line, Strict);
        printf("%s", Line);
      }
    }
 
-   void WritePFLA(void (*Output)(char))                    // produce $PFLAU and PFLAA on the console output
+   void WritePFLA(void (*Output)(char), bool Strict)                    // produce $PFLAU and PFLAA on the console output
    { WritePFLAU(Line); Format_String(Output, Line);
      for(uint8_t Idx=0; Idx<MaxTargets; Idx++)
      { if(!Target[Idx].Alloc) continue;                    // skip empty slots
        // if(WarnLevel>0 && Target[Idx].DistMargin) continue;               // skip slots with distance margin remaining
-       Target[Idx].WritePFLAA(Line);
+       Target[Idx].WritePFLAA(Line, Strict);
        Format_String(Output, Line);
      }
    }
 
-   uint16_t WritePFLA(void (*Output)(char), uint16_t MaxBytes) // write whole sentences within the available output budget
+   uint16_t WritePFLA(void (*Output)(char), bool Strict, uint16_t MaxBytes) // write whole sentences within the available output budget
    { uint16_t Written=0;
      uint8_t Len=WritePFLAU(Line);
      if(Len>MaxBytes) return 0;
@@ -346,20 +345,19 @@ template <const uint8_t MaxTgts=32>
      Written+=Len; MaxBytes-=Len;
      Sort_Threat();
      for(uint8_t Idx=0; Idx<SortSize; Idx++)
-     { Len=Sort[Idx]->WritePFLAA(Line);
+     { Len=Sort[Idx]->WritePFLAA(Line, Strict);
        if(Len>MaxBytes) break;
        Format_String(Output, Line, 0, Len);
        Written+=Len; MaxBytes-=Len;
      }
-     return Written;
-   }
+     return Written; }
 
-   void WritePFLA(void (*Output)(const char *, int, bool, int, bool), bool Timestamp, int msTimeout, bool LogOnly)
+   void WritePFLA(void (*Output)(const char *, int, bool, int, bool), bool Strict, bool Timestamp, int msTimeout, bool LogOnly)
    { uint8_t Len=WritePFLAU(Line); Output(Line, Len, Timestamp, msTimeout, LogOnly);
      for(uint8_t Idx=0; Idx<MaxTargets; Idx++)
      { if(!Target[Idx].Alloc) continue;                    // skip empty slots
        // if(WarnLevel>0 && Target[Idx].DistMargin) continue;  // skip slots with distance margin remaining
-       Len=Target[Idx].WritePFLAA(Line);
+       Len=Target[Idx].WritePFLAA(Line, Strict);
        Output(Line, Len, Timestamp, msTimeout, LogOnly);
      }
    }

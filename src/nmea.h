@@ -237,8 +237,14 @@ inline uint8_t NMEA_AppendCheckCRNL(char *NMEA, uint8_t Len) { return NMEA_Appen
        if(Data[4]!='X') return 0;
        return Data[5]=='T'; }
 
+   uint8_t isGARLM(void) const                   // GAlileo alerts
+   { return memcmp(Data+1, "GARLM", 5)==0; }
+
    uint8_t isP(void) const                       // Private thus specific to the euqipment
    { return Data[1]=='P'; }
+
+   uint8_t isPAIR(void) const                    // PAIR GPS commands and replies
+   { return memcmp(Data+1, "PAIR", 4)==0; }
 
    uint8_t isPOGN(void) const                    // OGN dedicated NMEA sentence
    { return memcmp(Data+1, "POGN", 4)==0; }
