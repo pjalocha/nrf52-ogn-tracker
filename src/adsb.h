@@ -1092,8 +1092,9 @@ class ModeS_AcftData
      if(hasPos) Len+=sprintf(Line+Len, " [%+10.6f, %+11.6f] %5.1fkm",
                    (90.0/0x40000000)*Lat, (90.0/0x40000000)*Lon, 0.001f*HorDist);
            else Len+=sprintf(Line+Len, " [---.------, ----.------] ---.-km");
-     uint32_t Age=msTime-UpdTime;
-     Len+=sprintf(Line+Len, " %+6.1fdBm %4.1fs Pkts:%4lu", RSSI, 0.001f*Age, PktCount);
+     uint32_t AltAge=msTime-AltTime;
+     uint32_t PosAge=msTime-PosTime; if(!hasPos) PosAge=msTime-UpdTime;
+     Len+=sprintf(Line+Len, " %+6.1fdBm %4.1f:%4.1fs [%3lu]", RSSI, 0.001f*AltAge, 0.001f*PosAge, PktCount);
      return Len; }
 
    uint8_t Process(const ADSB_Packet *Packet, float RSSI, uint32_t msTime, int32_t OwnLat, int32_t OwnLon, bool OwnValid)
@@ -1141,7 +1142,8 @@ class ModeS_AcftData
            Lon = Packet->decodeAirLon(OwnLon, Lat);
            LatCos = Icos(Lat>>16);
            calcHorDist(OwnLat, OwnLon);
-           hasPos=1; hasNewPos=1; PosTime=msTime; }
+           hasPos=1; PosTime=msTime;
+           if(HorDist<=50000) hasNewPos=1; }
          return 0; }
        if(Packet->isSurfPos())
        { onGround=1;
@@ -1150,7 +1152,8 @@ class ModeS_AcftData
            Lon = Packet->decodeSurfLon(OwnLon, Lat);
            LatCos = Icos(Lat>>16);
            calcHorDist(OwnLat, OwnLon);
-           hasPos=1; hasNewPos=1; PosTime=msTime; }
+           hasPos=1; PosTime=msTime;
+           if(HorDist<=12000) hasNewPos=1; }
          return 0; }
        return 0; }
      else if(DF==0 || DF==4 || DF==16 || DF==20)                 // Mode-S with altitude or TCAS
@@ -1189,7 +1192,7 @@ class ModeS_AcftData
      dLon = (((int64_t)Sin*Speed*msTime*453)/LatCos+0x1000)>>13; }
 
    int WriteOGN(OGN1_Packet &Packet, uint32_t Addr, uint32_t Time, int16_t msTime=0, int16_t GeoidSepar=40)
-   { if(!hasPos || !hasHAE || !hasSpeed) return 0;
+   { if(!hasPos || !hasHAE || !hasSpeed || !hasTrack) return 0;
      Packet.HeaderWord=0;
      Packet.Header.Address = Addr;
      Packet.Header.AddrType = 1;
@@ -1310,12 +1313,12 @@ class ModeS_ErrorCorrector
      if(DF==17 || DF==18)                                              // if ADS-B packet
      { Addr=ADSB_Packet::Pack3bytes(Data+1);                           // extract the address
        if(DF==18) Addr|=0x2000000;                                     // set bit #25 for non-transponder aircraft
-       if(CorrBits<=4) ProcessAcft(Addr, Data, RSSI, msTime); }
+       if(CorrBits<=6) ProcessAcft(Addr, Data, RSSI, msTime); }
      else if(DF==16)                                                   // if long TCAS packet
      { Addr=CRC;                                                       // address = CRC
        if(CorrBits<=1) ProcessAcft(Addr, Data, RSSI, msTime); }
      else if(DF==20 || DF==21)
-     { if(CorrBits<=1)
+     { if(CorrBits<=2)
        { if(FindAcftData(CRC)) { Addr=CRC; ProcessAcft(Addr, Data, RSSI, msTime); }
          else
          { uint32_t MatchAddr=0;

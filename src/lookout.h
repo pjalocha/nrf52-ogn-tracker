@@ -72,8 +72,8 @@ class LookOut_Target           // describes a flying aircrafts
      }  __attribute__((packed));
    } ;
 
-   int16_t        dX;        // [0.5m]   relative position of target
-   int16_t        dY;        // [0.5m]
+    int32_t       dX;        // [0.5m]   relative position of target
+    int32_t       dY;        // [0.5m]
    int16_t        dZ;        // [0.5m]
 
    int16_t        Vx;        // [0.5m/s] relative speed of target
@@ -115,7 +115,7 @@ class LookOut_Target           // describes a flying aircrafts
 
    // uint16_t HorRelSpeed(void) const { }
 
-   uint32_t DistSqr(void) const { return (int32_t)dX*dX + (int32_t)dY*dY + (int32_t)dZ*dZ; } // [0.25m^2]  Distance-square to the Target
+   uint64_t DistSqr(void) const { return (int64_t)dX*dX + (int64_t)dY*dY + (int32_t)dZ*dZ; } // [0.25m^2]  Distance-square to the Target
    uint32_t VelSqr (void) const { return (int32_t)Vx*Vx + (int32_t)Vy*Vy + (int32_t)Vz*Vz; } // [0.5m/s^2] Relative velocity square of the Target
 
    void calcVel(Acft_RelPos &RefPos)                           // calc. relative target velocity against a reference position
@@ -124,7 +124,10 @@ class LookOut_Target           // describes a flying aircrafts
      Vx -= rVx; Vy -=rVy;                                      // difference
      Vz = Pos.Climb-RefPos.Climb; }                            // vertical different
 
-    int16_t getBearing    (void) const { return IntAtan2(dY, dX); }                            // [16-bit cordic] bearing to the target
+    int16_t getBearing    (void) const
+   { int32_t X=dX, Y=dY;
+     while(X>32767 || X<(-32767) || Y>32767 || Y<(-32767)) { X/=2; Y/=2; }
+     return IntAtan2((int16_t)Y, (int16_t)X); }                                                // [16-bit cordic] bearing to the target
    uint16_t getHorDist    (void) const { return Acft_RelPos::FastDistance(dX, dY)/2; }         // [m] relative horizontal distance to the target
    uint16_t getRelHorSpeed(void) const { return Acft_RelPos::FastDistance(Vx, Vy)/2; }         // [m/s] relative horiz. speed of the target
 
@@ -749,7 +752,7 @@ template <const uint8_t MaxTgts=32>
      // an inexpensive first-stage filter, not evidence sufficient to suppress alerts.
      const int32_t MaxDist=2*OtherMeMaxDist;                                           // [0.5m]
      if(abs(dX)>MaxDist || abs(dY)>MaxDist || abs(dZ)>MaxDist) return 0;
-     if(Acft_RelPos::SqrDistance((int16_t)dX, (int16_t)dY, (int16_t)dZ)>(uint32_t)(MaxDist*MaxDist)) return 0;
+     if(Acft_RelPos::SqrDistance(dX, dY, dZ)>(uint64_t)MaxDist*MaxDist) return 0;
 
      int32_t TgtVx,TgtVy,OwnVx,OwnVy;
      Tgt->Pos.getSpeedVector(TgtVx,TgtVy);
@@ -767,7 +770,7 @@ template <const uint8_t MaxTgts=32>
    { if(!Tgt->PreOtherMe || !Pos.isMoving || !Tgt->Pos.isMoving) return 0;             // stationary tracks provide no useful evidence
      const int32_t MaxDist=2*OtherMeFineMaxDist;                                      // [0.5m]
      if(abs((int32_t)Tgt->dX)>MaxDist || abs((int32_t)Tgt->dY)>MaxDist) return 0;
-     if(Acft_RelPos::SqrDistance(Tgt->dX,Tgt->dY)>(uint32_t)(MaxDist*MaxDist)) return 0;
+     if(Acft_RelPos::SqrDistance(Tgt->dX,Tgt->dY)>(uint64_t)MaxDist*MaxDist) return 0;
      if(abs((int32_t)Tgt->dZ)>(2*OtherMeFineMaxVertDist)) return 0;
 
      int32_t TgtVx,TgtVy,OwnVx,OwnVy;

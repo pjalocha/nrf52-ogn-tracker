@@ -606,7 +606,7 @@ static int getMeshtPacket(MESHT_Packet *Packet, const GPS_Position *Position)
 
 uint32_t RxProc_Count[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 
-static const int32_t MaxRxDist = 25000;  // [m] assumed maximum reception distance, what is more is asusmed be badly decoded and dropped
+static const int32_t MaxRxDist = 50000;  // [m] assumed maximum reception distance, what is more is asusmed be badly decoded and dropped
 
 // process received OGN packets
 static void ProcessRxOGN(OGN_RxPacket<OGN_Packet> *RxPacket, uint8_t RxPacketIdx, uint32_t RxTime, bool doRelay)
@@ -646,7 +646,8 @@ static void ProcessRxOGN(OGN_RxPacket<OGN_Packet> *RxPacket, uint8_t RxPacketIdx
 #endif
     return; }
   int32_t LatDist=0, LonDist=0; uint8_t Warn=0;
-  bool DistOK = RxPacket->Packet.calcDistanceVector(LatDist, LonDist, GPS_Latitude, GPS_Longitude, GPS_LatCosine, MaxRxDist)>=0;
+  bool DistOK = RxPacket->Packet.calcDistanceVector(LatDist, LonDist,
+                                                    GPS_Latitude, GPS_Longitude, GPS_LatCosine, MaxRxDist)>=0;
   if(DistOK)                                                                          // reasonable reception distance
   { RxPacket->LatDist=LatDist;
     RxPacket->LonDist=LonDist;
@@ -713,9 +714,9 @@ static void ProcessRxOGN(OGN_RxPacket<OGN_Packet> *RxPacket, uint8_t RxPacketIdx
       Strict=BLE_AppType!=1;
 #endif
 #ifdef WITH_LOOKOUT
-      if(Tgt) { Len=Tgt->WritePFLAA(Line, Strict); }
+      if(Tgt) { Len=Tgt->WritePFLAA(Line, Strict); }  // if Lookout accepted that target
       else
-#endif
+#endif                                                // if Lookout ignored that target
       { Len=RxPacket->WritePFLAA(Line, Warn, LatDist, LonDist, RxPacket->Packet.DecodeAltitude()-GPS_Altitude/10); }
 #ifdef WITH_BLE_SPP
       if(Len>0 && xSemaphoreTake(BLE_Mutex, 25))
@@ -1129,7 +1130,7 @@ static void DecodeRxModeS(ModeS_RxPacket *RxPkt)                // process Mode-
   bool isLong = RxPkt->Bytes==14;                               // long or short packet ?
   uint8_t ErrCnt1 = Count1s(RxPkt->Err  , 7);                   // count dead bits in the 1st half
   uint8_t ErrCnt2 = Count1s(RxPkt->Err+7, 7);                   // count dead bits in the 2nd half
-  if(isLong) { if(ErrCnt1+ErrCnt2>5) return; }
+  if(isLong) { if(ErrCnt1+ErrCnt2>6) return; }
        else  { if(ErrCnt1>3) return; }
   uint8_t CorrBits=0xFF;
   uint32_t AcftAddr=0;                                          //
@@ -1138,7 +1139,7 @@ static void DecodeRxModeS(ModeS_RxPacket *RxPkt)                // process Mode-
   if(CorrBits!=0xFF) RxProc_Count[Radio_SysID_MDS]++;           // increment (good) Mode-S packet counter
   if(CorrBits!=0xFF && AcftAddr>0)                              // if packet looks good and can be related to aircraft
   { ModeS_AcftData &Acft = ModeS_AcftList.AcftList[AcftAddr];
-    if(Acft.hasNewPos)
+    if(Acft.hasNewPos)                                          // this packet was a new position
     { // Acft.Print(Line, millis());
       // Serial.printf("%08X: %s\n", AcftAddr, Line);
       uint8_t RxPacketIdx = OGN_RelayQueue.getNew();
@@ -1151,8 +1152,11 @@ static void DecodeRxModeS(ModeS_RxPacket *RxPkt)                // process Mode-
         RxPacket->RxProt = LookRxProt_ADSB;
         ProcessRxOGN(RxPacket, RxPacketIdx, Time, 0); }
       else
-        RxPacket->Alloc=0;
-      Acft.hasNewPos=0; }
+      { RxPacket->Alloc=0; }
+      Acft.hasNewPos=0;
+    }
+    else // we could see if it could be sent as an omnidirectional target
+    { }
   }
 #ifdef DEBUG_PRINT  // print corrected Mode-S messages received
   uint32_t CRC = ADSB_Packet::checkPI(RxPkt->Data, isLong?14:7); // final CRC of the packet

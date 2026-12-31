@@ -479,7 +479,7 @@ static void DrawTrafficAlert(uint16_t MapHeading)
 
   int32_t dX = (int32_t)Tgt->Pos.X - Look.Pos.X;
   int32_t dY = (int32_t)Tgt->Pos.Y - Look.Pos.Y;
-  int32_t Dist = Acft_RelPos::FastDistance((int16_t)dX, (int16_t)dY);
+  int32_t Dist = Acft_RelPos::FastDistance(dX, dY);
   if(Dist<=0) return;
 
   int16_t Sin = Isin(MapHeading);
@@ -548,7 +548,7 @@ static void DrawTrafficMap(void)
   { const LookOut_Target *Tgt = Look.Target+Idx; if(!Tgt->Alloc) continue;
     int32_t dX = (int32_t)Tgt->Pos.X - Look.Pos.X;
     int32_t dY = (int32_t)Tgt->Pos.Y - Look.Pos.Y;
-    int32_t Dist = Acft_RelPos::FastDistance((int16_t)dX, (int16_t)dY);
+    int32_t Dist = Acft_RelPos::FastDistance(dX, dY);
     int32_t Fwd = (dX*Cos + dY*Sin + 0x800)>>12;
     int32_t Right = (dY*Cos - dX*Sin + 0x800)>>12;
     int16_t X, Y;

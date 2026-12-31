@@ -18,7 +18,8 @@
 class Acft_RelPos                // 3-D relative position with speed and turn rate
 { public:
    int16_t T;                    // [0.5sec]
-   int16_t X,Y,Z;                // [0.5m]
+    int32_t X,Y;                  // [0.5m]
+   int16_t Z;                     // [0.5m]
   uint16_t Speed;                // [0.5m/s]
   uint16_t Heading;              // [360/0x10000 deg]
    int16_t Climb;                // [0.5m/s]
@@ -70,31 +71,31 @@ class Acft_RelPos                // 3-D relative position with speed and turn ra
      Speed=0; Heading=0; Climb=0; Turn=0;
      Error=4; }
 
-   uint32_t SqrDistance(Acft_RelPos &Target)
+   uint64_t SqrDistance(Acft_RelPos &Target)
+   { int64_t dX = (int64_t)Target.X-X;
+     int64_t dY = (int64_t)Target.Y-Y;
+     int64_t dZ = (int32_t)Target.Z-Z;
+     return dX*dX+dY*dY+dZ*dZ; }                       // [0.25m^2]
+
+   static uint64_t SqrDistance(int32_t dX, int32_t dY, int32_t dZ)
+   { return (int64_t)dX*dX + (int64_t)dY*dY + (int64_t)dZ*dZ; }
+
+   static uint64_t SqrDistance(int32_t dX, int32_t dY)
+   { return (int64_t)dX*dX + (int64_t)dY*dY; }
+
+   uint32_t FastDistance(Acft_RelPos &Target)
    { int32_t dX = Target.X-X;
      int32_t dY = Target.Y-Y;
      int32_t dZ = Target.Z-Z;
-     return dX*dX+dY*dY+dZ*dZ; }                       // [0.25m^2]
-
-   static uint32_t SqrDistance(int16_t dX, int16_t dY, int16_t dZ)
-   { return (int32_t)dX*dX + (int32_t)dY*dY + (int32_t)dZ*dZ; }
-
-   static uint32_t SqrDistance(int16_t dX, int16_t dY)
-   { return (int32_t)dX*dX + (int32_t)dY*dY; }
-
-   uint32_t FastDistance(Acft_RelPos &Target)
-   { int16_t dX = Target.X-X;
-     int16_t dY = Target.Y-Y;
-     int16_t dZ = Target.Z-Z;
      return FastDistance(dX, dY, dZ); }                // [0.5m]
 
-   static uint16_t FastDistance(int16_t dX, int16_t dY)
+   static uint32_t FastDistance(int32_t dX, int32_t dY)
    { dX = abs(dX); dY = abs(dY);
      if(dX>dY) return dX+dY/2;
           else return dY+dX/2; }
 
-   static uint16_t FastDistance(int16_t dX, int16_t dY, int16_t dZ)
-   { return FastDistance((int16_t)FastDistance(dX, dY), dZ); }
+   static uint32_t FastDistance(int32_t dX, int32_t dY, int32_t dZ)
+   { return FastDistance((int32_t)FastDistance(dX, dY), dZ); }
 
    // predict self and target until MinSepar is reached but no longer than MaxTime
    int16_t StepTillMinSepar(Acft_RelPos &Target, uint16_t MinSepar, int16_t MaxTime=40) // [0.5m] [0.5s]
@@ -211,8 +212,8 @@ class Acft_RelPos                // 3-D relative position with speed and turn ra
      int16_t Time1 = Time>>1;                           // [s]
      int16_t Time2 = Time-Time1;                        // [0.5s]
      getSpeedVector(Vx, Vy);
-     int16_t dX  = Time1*Vx;
-     int16_t dY  = Time1*Vy;
+     int32_t dX  = (int32_t)Time1*Vx;
+     int32_t dY  = (int32_t)Time1*Vy;
      if(hasTurn) Heading += (Time*Turn)>>1;
      calcDir(); // calcAccel();
      getSpeedVector(Vx, Vy);
