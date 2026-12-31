@@ -383,7 +383,7 @@ class ADSB_Packet
      void   clrNICsb(void)          {         ME[0]&=0xFE; }
 
     uint8_t hasAirAlt(void)   const { if(ME[2]>>4) return 1; return ME[1]!=0; } // is altitude valid ?
-   int32_t  getAirAlt(void)   const                                        // [feet] pressure altitude
+   int32_t  getAirAlt(void)   const                                        // [feet] pressure (or HAE ?) altitude
    { uint16_t AltCode = ((uint16_t)ME[1]<<4) | (ME[2]>>4);
      if(AltCode&0x10)                                                      // Q=1 means linear 25ft encoding
      { int32_t Altitude = ((AltCode&0xFE0)>>1) | (AltCode&0x00F);          // Q bit needs to be removed
@@ -1026,6 +1026,9 @@ static uint32_t ZoneSize[60] =
 
 // =========================================================================================================
 
+#include "ogn1.h"
+// #include "ognconv.h"
+
 class ModeS_AcftData
 { public:
    uint32_t UpdTime;        // [ms]
@@ -1035,15 +1038,26 @@ class ModeS_AcftData
    uint16_t Speed;          // [kt]
     int16_t Climb;          // [fpm]
     int16_t HeightDiff;     // [ft]
-   uint16_t SSR;
-   uint16_t StdAlt;         // [ft]
-   uint16_t HAE;            // [ft]
-   char     Call[9];
+   uint32_t VelTime;
+    int32_t StdAlt;         // [ft]
+    int32_t HAE;            // [ft]
+    uint32_t AltTime;       // [ms]
+    int32_t Lat;
+    int32_t Lon;
+    int32_t LatDist;
+    int32_t LonDist;
+   uint32_t HorDist;
+   uint32_t PosTime;        // [ms]
+   char     Call[11];
    uint8_t  Cat;
+   uint16_t SSR;
+    int16_t LatCos;
    union
    { uint16_t Flags;
      struct
-     { bool hasPos   :1;
+     { bool hasPos   :1;    // position packets seen
+       bool hasNewPos:1;
+       bool onGround :1;    // surface position
        bool hasStdAlt:1;
        bool hasHAE   :1;
        bool hasSpeed :1;
@@ -1052,7 +1066,6 @@ class ModeS_AcftData
        bool hasHeightDiff:1;
        bool hasIdent :1;
        bool hasSSR   :1;
-       bool isGround :1;
      } ;
    } ;
 
@@ -1062,11 +1075,13 @@ class ModeS_AcftData
    int Print(char *Line, uint32_t msTime)
    { int Len=0;
      Len+=sprintf(Line+Len, "%02X:%-8s", Cat, Call);
+     Len+=sprintf(Line+Len, " %c%c%c%c%c",
+             hasIdent?'I':'_', hasPos?'P':'_', onGround?'g':'_', hasStdAlt?'A':'_', hasHAE?'H':'_');
      if(hasTrack) Len+=sprintf(Line+Len, " %03.0f", 360.0/0x10000*Track);
             else  Len+=sprintf(Line+Len, " ---");
      if(hasSpeed) Len+=sprintf(Line+Len, "/%3dkt", Speed);
             else  Len+=sprintf(Line+Len, "/---kt");
-     if(hasStdAlt) Len+=sprintf(Line+Len, " %5dft", StdAlt);
+     if(hasStdAlt) Len+=sprintf(Line+Len, " %5ldft", StdAlt);
             else   Len+=sprintf(Line+Len, " -----ft");
      if(hasClimb) Len+=sprintf(Line+Len, " %+5dfpm", Climb);
             else  Len+=sprintf(Line+Len, " -----fpm");
@@ -1074,11 +1089,14 @@ class ModeS_AcftData
                  else  Len+=sprintf(Line+Len, " -----ft");
      if(hasSSR)   Len+=sprintf(Line+Len, " %04X", SSR);
             else  Len+=sprintf(Line+Len, " ----");
+     if(hasPos) Len+=sprintf(Line+Len, " [%+10.6f, %+11.6f] %5.1fkm",
+                   (90.0/0x40000000)*Lat, (90.0/0x40000000)*Lon, 0.001f*HorDist);
+           else Len+=sprintf(Line+Len, " [---.------, ----.------] ---.-km");
      uint32_t Age=msTime-UpdTime;
      Len+=sprintf(Line+Len, " %+6.1fdBm %4.1fs Pkts:%4lu", RSSI, 0.001f*Age, PktCount);
      return Len; }
 
-   uint8_t Process(const ADSB_Packet *Packet, float RSSI, uint32_t msTime)
+   uint8_t Process(const ADSB_Packet *Packet, float RSSI, uint32_t msTime, int32_t OwnLat, int32_t OwnLon, bool OwnValid)
    { uint8_t DF=Packet->getDF();
      UpdTime=msTime;                                            // set the update time
      bool FirstPacket = PktCount==0;
@@ -1096,19 +1114,107 @@ class ModeS_AcftData
          Climb=0; hasClimb=0;
          if(Packet->hasClimbRate()) { Climb=Packet->getClimbRate(); hasClimb=1; }
          if(Packet->hasHeightDiff()) { HeightDiff=Packet->getHeightDiff(); hasHeightDiff=1; }
+         VelTime=msTime;
          return Stat; }
-       ///
+       if(Packet->isAirNoPos())
+       { if(Packet->hasAirAlt())
+         { StdAlt=Packet->getAirAlt(); hasStdAlt=1; AltTime=msTime;
+           if(hasHeightDiff) { HAE=StdAlt+HeightDiff; hasHAE=1; }
+         }
+         return 0; }
+       if(Packet->isAirPos())
+       { onGround=0;
+         if(Packet->isAirPosPress())                          // pressure altitude
+         { if(Packet->hasAirAlt())
+           { StdAlt=Packet->getAirAlt(); hasStdAlt=1; AltTime=msTime;
+             if(hasHeightDiff) { HAE=StdAlt+HeightDiff; hasHAE=1; }
+           }
+         }
+         else if(Packet->isAirPosHAE())                       // HAE altitude
+         { if(Packet->hasAirAlt())
+           { HAE=Packet->getAirAlt(); hasHAE=1; AltTime=msTime;
+             if(hasHeightDiff) { StdAlt=HAE-HeightDiff; hasStdAlt=1; }
+           }
+         }
+         if(OwnValid)
+         { Lat = Packet->decodeAirLat(OwnLat);
+           Lon = Packet->decodeAirLon(OwnLon, Lat);
+           LatCos = Icos(Lat>>16);
+           calcHorDist(OwnLat, OwnLon);
+           hasPos=1; hasNewPos=1; PosTime=msTime; }
+         return 0; }
+       if(Packet->isSurfPos())
+       { onGround=1;
+         if(OwnValid)
+         { Lat = Packet->decodeSurfLat(OwnLat);
+           Lon = Packet->decodeSurfLon(OwnLon, Lat);
+           LatCos = Icos(Lat>>16);
+           calcHorDist(OwnLat, OwnLon);
+           hasPos=1; hasNewPos=1; PosTime=msTime; }
+         return 0; }
        return 0; }
-     else if(DF==0 || DF==4 || DF==16)                           // Mode-S with altitude or TCAS
+     else if(DF==0 || DF==4 || DF==16 || DF==20)                 // Mode-S with altitude or TCAS
      { uint16_t AC=Packet->getAltCode();
        int32_t pAlt=0;
-       if(Packet->ModeSalt(pAlt, AC)>0) { StdAlt=pAlt; hasStdAlt=1; }
+       if(Packet->ModeSalt(pAlt, AC)>0)
+       { StdAlt=pAlt; hasStdAlt=1; AltTime=msTime;
+         if(hasHeightDiff) { HAE=StdAlt+HeightDiff; hasHAE=1; }
+       }
        return  hasStdAlt; }
-     else if(DF==5)                                               // Mode-S with SSR
+     else if(DF==5 || DF==21)                                    // Mode-S with SSR
      { uint16_t AC=Packet->getAltCode();
        SSR=Packet->ModeSsquawk(AC); hasSSR=1;
        return hasSSR; }
      return 0; }
+
+   void calcHorDist(int32_t RefLat, int32_t RefLon) // [m] calculate distance
+   { LatDist = Lat-RefLat;
+     LatDist = ((int64_t)LatDist*78125)>>23;                                // [m]
+     LonDist = Lon-RefLon;
+     LonDist = ((int64_t)LonDist*LatCos)>>12;                               // [m]
+     LonDist = ((int64_t)LonDist*78125)>>23;                                //
+     // Dir = IntAtan2(LonDist, LatDist);
+     // HorDist = IntFastDistance(LatDist, LonDist);
+     HorDist = IntSqrt((int64_t)LatDist*LatDist+(int64_t)LonDist*LonDist); }   // [m]
+
+   // for extrapolations of position within the second
+   void PredictStep(int32_t &dLat, int32_t &dLon, int32_t &dAlt, int msTime)
+   { dLat=0; dLon=0; dAlt=0; if(msTime==0) return;
+     if(hasClimb) dAlt = ((int32_t)Climb*msTime)/60000;
+     if(!hasSpeed || !hasTrack) return;
+     int16_t Cos = Icos(Track);
+     int16_t Sin = Isin(Track);
+     dLat = ((int64_t)Cos*Speed*msTime*453+0x1000000)>>25;
+     int16_t LatCos = Icos(Lat>>16);
+     dLon = (((int64_t)Sin*Speed*msTime*453)/LatCos+0x1000)>>13; }
+
+   int WriteOGN(OGN1_Packet &Packet, uint32_t Addr, uint32_t Time, int16_t msTime=0, int16_t GeoidSepar=40)
+   { if(!hasPos || !hasHAE || !hasSpeed) return 0;
+     Packet.HeaderWord=0;
+     Packet.Header.Address = Addr;
+     Packet.Header.AddrType = 1;
+     Packet.calcAddrParity();
+     Packet.Position.AcftType = AcftType_ADSBtoOGN(Cat);
+     Packet.Position.Stealth = 0;
+     Packet.EncodeSpeed(((uint32_t)Speed*2631+256)>>9);    // [kt => 0.1m/s]
+     Packet.Position.Heading = (Track+32)>>6;              // [cordic]
+     Packet.clrTurnRate();                                 // no turnrate
+     if(hasClimb) Packet.EncodeClimbRate(((int32_t)Climb*3330+0x8000)>>16); // [fpm] => [0.1m/s]
+             else Packet.clrClimbRate();
+     int32_t dLat, dLon, dAlt;
+     PredictStep(dLat, dLon, dAlt, -msTime);
+     Packet.EncodeLatitude(CoordOGN(Lat+dLat));
+     Packet.EncodeLongitude(CoordOGN(Lon+dLon));
+     Packet.Position.FixQuality=3;
+     Packet.EncodeDOP(0);
+     Packet.Position.Time = Time%60;
+     int32_t MSL = FeetToMeters(HAE+dAlt)-GeoidSepar; if(MSL<0) MSL=0;         // [m]
+     Packet.EncodeAltitude(MSL);
+     if(hasHeightDiff) Packet.EncodeStdAltitude(FeetToMeters(HAE+dAlt-HeightDiff));
+                  else Packet.clrBaro();
+     return 1; }
+
+   static int32_t CoordOGN(int32_t Coord) { return ((int64_t)Coord*421875+0x400000)>>23; } // [cordic] => [OGN]
 
 } ;
 
@@ -1119,6 +1225,7 @@ class ModeS_RadarCode
 
   public:
    ModeS_RadarCode() { PktCount=0; }
+
 
 } ;
 
@@ -1131,15 +1238,25 @@ class ModeS_ErrorCorrector
    float AverRSSI;
    float MaxRSSI;
 
-    int32_t Lat;
-    int32_t Lon;
-    int16_t LatCos;
-    uint16_t HAE;
-    uint16_t StdAlt;
-    int16_t HeightDiff;
+   float RxSens;
+
+    int32_t Lat;                                 // [cordic]
+    int32_t Lon;                                 // [cordic]
+    int32_t HAE;                                 // [feet]
+    int32_t StdAlt;                              // [feet]
+    int16_t LatCos;                              // [1.0/2048]
+    int16_t HeightDiff;                          // [feet]
+    int16_t GeoidSepar;
+   union
+   { uint16_t Flags;
+     struct
+     { bool hasPos:  1;
+       bool hasBaro: 1;
+     } ;
+   } ;
 
   public:
-   ModeS_ErrorCorrector() { AverRSSI=(-120); MaxRSSI=(-120); }
+   ModeS_ErrorCorrector() { AverRSSI=(-120); MaxRSSI=(-120); RxSens=(-50); Flags=0; }
 
    int Acfts(void) const { return AcftList.size(); }            // how many aircrafts are in
 
@@ -1149,7 +1266,7 @@ class ModeS_ErrorCorrector
 
    void ProcessAcft(uint32_t Addr, uint8_t *Data, float RSSI, uint32_t msTime) // enter a new packet into the list
    { ModeS_AcftData &AcftData=AcftList[Addr];                               // get the Addr from the list
-     AcftData.Process((ADSB_Packet *)Data, RSSI, msTime); }
+     AcftData.Process((ADSB_Packet *)Data, RSSI, msTime, Lat, Lon, hasPos); }
 
    void ProcessRadar(uint8_t Code, uint32_t msTime)             // enter a new radar code into the list
    { if(Code==0 || Code>=128) return;
@@ -1160,13 +1277,18 @@ class ModeS_ErrorCorrector
    void Clean(uint32_t msTime, uint32_t MaxIdle=30000)          // clean away idle aircraft and radar codes from the list
    { float Max=(-120);
      float Aver=0; int Count=0;
+     float Sens=0; int SensCnt=0;
      for(auto it=AcftList.begin(); it!=AcftList.end(); )        // got through the list of aircraft
-     { float RSSI = it->second.RSSI;
+     { ModeS_AcftData &Acft=it->second;
+       float RSSI = Acft.RSSI;
        Aver+=RSSI; Count++;
        if(RSSI>Max) Max=RSSI;
-       uint32_t Age = msTime-it->second.UpdTime;                 // Age
+       if(Acft.hasPos && Acft.hasHAE)
+       { uint32_t Dist = Acft.HorDist+abs(Acft.HAE-HAE)/2;
+         Sens+=log10f(1e-3*Dist)*20+RSSI; SensCnt++; }
+       uint32_t Age = msTime-Acft.UpdTime;                 // Age
        if(Age>MaxIdle) it=AcftList.erase(it);
-       else if(it->second.PktCount<=1 && Age>MaxIdle/2) it=AcftList.erase(it);
+       else if(Acft.PktCount<=1 && Age>MaxIdle/2) it=AcftList.erase(it);
        else ++it; }
      for(auto it=RadarList.begin(); it!=RadarList.end(); )      // go through the list of Radar codes
      { uint32_t Age = msTime-it->second.UpdTime;
@@ -1174,6 +1296,7 @@ class ModeS_ErrorCorrector
                   else ++it; }
      if(Count>0) AverRSSI=Aver/Count;
             else AverRSSI=(-120);
+     if(SensCnt>0) { Sens/=SensCnt; RxSens += 0.01f*(Sens-RxSens); }
      MaxRSSI=Max; }
 
    uint8_t ProcessLongPkt(uint32_t &Addr, uint8_t *Data, uint8_t *Dead, float RSSI, uint32_t msTime)
@@ -1191,7 +1314,15 @@ class ModeS_ErrorCorrector
      else if(DF==16)                                                   // if long TCAS packet
      { Addr=CRC;                                                       // address = CRC
        if(CorrBits<=1) ProcessAcft(Addr, Data, RSSI, msTime); }
-     //
+     else if(DF==20 || DF==21)
+     { if(CorrBits<=1)
+       { if(FindAcftData(CRC)) { Addr=CRC; ProcessAcft(Addr, Data, RSSI, msTime); }
+         else
+         { uint32_t MatchAddr=0;
+           if(MatchLow16(MatchAddr, CRC&0xFFFF)==1) { Addr=MatchAddr; ProcessAcft(Addr, Data, RSSI, msTime); }
+         }
+       }
+     }
      return CorrBits; }
 
    uint8_t CheckLongPacket(uint8_t *Data, uint32_t &CRC)
@@ -1209,15 +1340,24 @@ class ModeS_ErrorCorrector
      else if(DF==16)                                                     // for DF16 the CRC output must be an ICAO
      { return FindAcftData(CRC)?0:0xFF; }
      else if(DF==20 || DF==21)
-     { return HasAcftLow16(CRC&0xFFFF)?0:0xFF; }                          // here we must match only the 16-lower bits of the CRC
+     { return MatchLow16(CRC&0xFFFF)?0:0xFF; }                         // here we must match only the 16-lower bits of the CRC
      return 0xFF; }
 
-   bool HasAcftLow16(uint16_t Low16) const
+   bool MatchLow16(uint16_t Low16) const
    { for(const auto &Entry : AcftList)
      { uint32_t Addr = Entry.first;
-       if(Addr&0x1000000) break;
+       if(Addr>=0x1000000) break;
        if((Addr&0xFFFF)==Low16) return true; }
      return false; }
+
+   int MatchLow16(uint32_t &MatchAddr, uint16_t Low16) const
+   { int Count=0;
+     for(const auto &Entry : AcftList)
+     { uint32_t Addr = Entry.first;
+       if(Addr>=0x1000000) break;
+       if((Addr&0xFFFF)==Low16) { MatchAddr=Addr; Count++; }
+     }
+     return Count; }
 
    uint8_t CorrectLongPkt(uint8_t *Data, uint32_t &CRC, const uint8_t *DeadBit, uint8_t DeadBits)
    { uint8_t Err=CheckLongPacket(Data, CRC); if(Err!=0xFF) return DeadBits+Err; // if CRC syndrome already zero then we are>
@@ -1299,7 +1439,7 @@ class ModeS_ErrorCorrector
      }
      return DeadIdx; }                                          // return number of dead bits
 
-   static void FlipBit(uint8_t *Data, uint8_t Bit)                           // flip a single bit of the packet, for error co>
+   static void FlipBit(uint8_t *Data, uint8_t Bit)              // flip a single bit of the packet, for error correction
    { uint8_t Idx=Bit>>3; Bit=(Bit&7)^7;
      uint8_t Mask = 1<<Bit;
      Data[Idx]^=Mask; }

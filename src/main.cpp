@@ -851,8 +851,8 @@ static void ListADSB(void)
   if(!xSemaphoreTake(ModeS_AcftList_Mutex, 20))                // ask exclusivity on UART1
   { xSemaphoreGive(ModeS_AcftList_Mutex);
     return ; }
-  Serial.printf("Acft:%d RSSI Max:%5.1fdBm Bkg:%5.1fdBm\n",
-    ModeS_AcftList.Acfts(), ModeS_AcftList.MaxRSSI, Radio_ModeSBkgRSSI);
+  Serial.printf("Acft:%d RSSI Max:%5.1fdBm Bkg:%5.1fdBm RxSens:%3.1fdBm@1km\n",
+    ModeS_AcftList.Acfts(), ModeS_AcftList.MaxRSSI, Radio_ModeSBkgRSSI, ModeS_AcftList.RxSens);
   for(auto it=ModeS_AcftList.AcftList.begin(); it!=ModeS_AcftList.AcftList.end(); ++it)
   { uint32_t Addr=it->first;
     ModeS_AcftData &Acft = it->second;

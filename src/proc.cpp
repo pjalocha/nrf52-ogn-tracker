@@ -1111,7 +1111,7 @@ static void DecodeRxPacket(FANET_RxPacket *RxPkt)
   OGN_RxPacket<OGN_Packet> *RxPacket = OGN_RelayQueue[RxPacketIdx];
   uint32_t SlotTime = RxPkt->SlotTime();
   if(FNT2OGN(RxPacket->Packet, *RxPkt, SlotTime%60)<=0) return;
-  RxPacket->RxRSSI = -2*RxPkt->RSSI;
+  RxPacket->RxRSSI = RxPkt->RSSI;
   RxPacket->RxProt = LookRxProt_FNT;
   ProcessRxOGN(RxPacket, RxPacketIdx, SlotTime, 0); }
 #endif
@@ -1124,20 +1124,38 @@ ModeS_ErrorCorrector ModeS_AcftList;   // error corrector and aircraft list for 
 
 #if defined(WITH_ADSB) && defined(WITH_LR2021)
 
-static void DecodeRxModeS(ModeS_RxPacket *RxPkt)
-{ uint8_t DF=RxPkt->Data[0]>>3;
-  bool isLong = RxPkt->Bytes==14;
-  uint8_t ErrCnt1 = Count1s(RxPkt->Err  , 7);
-  uint8_t ErrCnt2 = Count1s(RxPkt->Err+7, 7);
+static void DecodeRxModeS(ModeS_RxPacket *RxPkt)                // process Mode-S packets
+{ uint8_t DF=RxPkt->Data[0]>>3;                                 // Downlink Format: packet type
+  bool isLong = RxPkt->Bytes==14;                               // long or short packet ?
+  uint8_t ErrCnt1 = Count1s(RxPkt->Err  , 7);                   // count dead bits in the 1st half
+  uint8_t ErrCnt2 = Count1s(RxPkt->Err+7, 7);                   // count dead bits in the 2nd half
   if(isLong) { if(ErrCnt1+ErrCnt2>5) return; }
        else  { if(ErrCnt1>3) return; }
   uint8_t CorrBits=0xFF;
-  uint32_t AcftAddr=0;
+  uint32_t AcftAddr=0;                                          //
   if(isLong) CorrBits=ModeS_AcftList.ProcessLongPkt (AcftAddr, RxPkt->Data, RxPkt->Err, -0.5f*RxPkt->RSSI, millis());
        else  CorrBits=ModeS_AcftList.ProcessShortPkt(AcftAddr, RxPkt->Data, RxPkt->Err, -0.5f*RxPkt->RSSI, millis());
-  if(CorrBits!=0xFF) RxProc_Count[Radio_SysID_MDS]++;
-  uint32_t CRC = ADSB_Packet::checkPI(RxPkt->Data, isLong?14:7);
+  if(CorrBits!=0xFF) RxProc_Count[Radio_SysID_MDS]++;           // increment (good) Mode-S packet counter
+  if(CorrBits!=0xFF && AcftAddr>0)                              // if packet looks good and can be related to aircraft
+  { ModeS_AcftData &Acft = ModeS_AcftList.AcftList[AcftAddr];
+    if(Acft.hasNewPos)
+    { // Acft.Print(Line, millis());
+      // Serial.printf("%08X: %s\n", AcftAddr, Line);
+      uint8_t RxPacketIdx = OGN_RelayQueue.getNew();
+      OGN_RxPacket<OGN_Packet> *RxPacket = OGN_RelayQueue[RxPacketIdx];
+      uint32_t Time=RxPkt->Time;
+       int16_t msTime=RxPkt->msTime;
+      if(msTime>500) { Time+=1; msTime-=1000; }
+      if(Acft.WriteOGN(RxPacket->Packet, AcftAddr&0xFFFFFF, Time, msTime, GPS_GeoidSepar/10))
+      { RxPacket->RxRSSI = RxPkt->RSSI;
+        RxPacket->RxProt = LookRxProt_ADSB;
+        ProcessRxOGN(RxPacket, RxPacketIdx, Time, 0); }
+      else
+        RxPacket->Alloc=0;
+      Acft.hasNewPos=0; }
+  }
 #ifdef DEBUG_PRINT  // print corrected Mode-S messages received
+  uint32_t CRC = ADSB_Packet::checkPI(RxPkt->Data, isLong?14:7); // final CRC of the packet
   if(xSemaphoreTake(CONS_Mutex, 25))
   { Serial.printf("DF%02d[%2d]: %+6.1fdBm/%4.1fdB %d:%d ",
       DF, RxPkt->Bytes, -0.5f*RxPkt->RSSI, 0.25f*RxPkt->SNR, ErrCnt1, ErrCnt2);
@@ -1246,6 +1264,20 @@ void vTaskPROC(void* pvParameters)
     if(xSemaphoreTake(CONS_Mutex, 25))
     { Serial.printf("%10u:%4d GPS_getPosition([%u], %+d, %u, 0)\n", Time, msTime, BestIdx, BestResid, SlotTime%60);
       xSemaphoreGive(CONS_Mutex); }
+#endif
+#ifdef WITH_ADSB
+    if (Position->isValid())
+    { ModeS_AcftList.Lat = Position->getCordicLatitude();  // [cordic]
+      ModeS_AcftList.Lon = Position->getCordicLongitude(); // [cordic]
+      ModeS_AcftList.LatCos = Icos(ModeS_AcftList.Lat>>16);
+      if(Position->hasBaro)
+      { ModeS_AcftList.StdAlt = MetersToFeet(Position->StdAltitude/10);                   // [feet] standard pressure altitude
+        ModeS_AcftList.hasBaro=1; }
+      ModeS_AcftList.HAE = MetersToFeet((Position->Altitude + Position->GeoidSeparation)/10); // [feet] HAE
+      ModeS_AcftList.GeoidSepar = MetersToFeet(Position->GeoidSeparation)/10;                 // [feet]
+      ModeS_AcftList.hasPos=1; }
+    else
+    { ModeS_AcftList.hasPos=0; }
 #endif
 #ifdef WITH_GDL90
     GDL_HEARTBEAT.Clear();
